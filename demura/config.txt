@@ -1,0 +1,15 @@
+# Read by dwm_demura.dll inside DWM; re-read automatically whenever this file is saved.
+enabled=1
+mask=mask.f32
+mask_width=2560
+mask_height=1440
+# Nits of SDR white. HDR on: 80 + 4 x Windows "SDR content brightness" (the shader ignores this and
+# reads real nits from the scRGB buffer; tune.html uses it to label its grey levels).
+# HDR off: the monitor's SDR white, used by the shader.
+sdr_white_nits=80
+# strength curve: nits:strength pairs, ascending nits. 1 = full inverse of the measured mask.
+# Starting point from mode 5: grey 12 with SDR content brightness 0 (80-nit SDR white) is ~0.3 nit,
+# where strength 0.3 looked right; fades out by 10 nits.
+curve=0.09713:0.000,0.1943:0.000,0.2941:0.100,0.4839:0.100,0.929:0.150,1.698:0.150,3.164:0.100,10:0.000
+# 1 = swap red and blue everywhere (first-run check that the DWM hook works); set 0 afterwards
+debug_swap_red_blue=0

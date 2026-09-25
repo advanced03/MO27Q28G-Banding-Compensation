@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Demura Tuning</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; cursor: none; }
+  #hud {
+    position: fixed; top: 8px; left: 8px; padding: 8px 12px;
+    font: 13px/1.55 "Segoe UI", "Microsoft JhengHei", sans-serif;
+    color: #999; background: rgba(0,0,0,.8); border: 1px solid #333; white-space: pre;
+  }
+  #hud.hidden { display: none; }
+  #hud .cur { color: #fff; }
+  #hud .warn { color: #e0a040; }
+</style>
+</head>
+<body>
+<div id="hud"></div>
+<script>
+// Each tunable level is an 8-bit grey (SDR content). Its real luminance is
+// sdrWhite * sRGB-decode(code), which is how Windows HDR maps SDR content.
+const CODES = [4, 8, 12, 18, 28, 40, 56];
+const FADE_NITS_MIN = 10;   // an extra fixed knot with strength 0 above the last level
+const STEP = 0.05;
+
+const hud = document.getElementById('hud');
+let cfg = null, cur = 2, strengths = [], status = 'loading…', saveTimer = null;
+
+const srgbDecode = v => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+const nitsOf = code => cfg.sdr_white_nits * srgbDecode(code / 255);
+const fadeNits = () => Math.max(FADE_NITS_MIN, 3 * nitsOf(CODES[CODES.length - 1]));
+
+// strength at arbitrary nits from a [nits, strength] curve, linear in log10(nits), clamped
+function evalCurve(curve, nits) {
+  if (!curve.length) return 0;
+  const l = Math.log10(nits);
+  let [pn, ps] = curve[0];
+  if (l <= Math.log10(pn)) return ps;
+  for (const [n, s] of curve.slice(1)) {
+    if (l <= Math.log10(n)) return ps + (s - ps) * (l - Math.log10(pn)) / (Math.log10(n) - Math.log10(pn));
+    pn = n; ps = s;
+  }
+  return ps;
+}
+
+function curveFromLevels() {
+  return CODES.map((c, i) => [nitsOf(c), strengths[i]]).concat([[fadeNits(), 0]]);
+}
+
+async function load() {
+  const r = await fetch('/api/config');
+  cfg = await r.json();
+  strengths = CODES.map(c => Math.round(evalCurve(cfg.curve, nitsOf(c)) * 100) / 100);
+  status = 'loaded';
+  render();
+}
+
+// DWM only re-composites regions that changed, and the DLL only corrects those regions, so a
+// static grey field keeps showing the previous correction. After the DLL has had time to pick up
+// the new config (it checks every 0.5 s), repaint the whole window for one frame with the grey
+// one code value off, then put it back.
+let repaintTimers = [];
+function repaintAfterReload() {
+  repaintTimers.forEach(clearTimeout);
+  repaintTimers = [700, 1300].map(ms => setTimeout(() => {
+    const code = CODES[cur], alt = code + 1;
+    document.body.style.background = `rgb(${alt},${alt},${alt})`;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      document.body.style.background = `rgb(${code},${code},${code})`;
+    }));
+  }, ms));
+}
+
+function save(patch) {
+  clearTimeout(saveTimer);
+  status = 'saving…';
+  render();
+  saveTimer = setTimeout(async () => {
+    const r = await fetch('/api/config', { method: 'POST', body: JSON.stringify(patch) });
+    if (r.ok) {
+      cfg = { ...cfg, ...(await r.json()) };
+      status = 'saved - the whole screen updates in about 1 s';
+      repaintAfterReload();
+    }
+    else status = 'save failed: ' + (await r.json()).error;
+    render();
+  }, 120);
+}
+
+function render() {
+  if (!cfg) { hud.textContent = status; return; }
+  const code = CODES[cur];
+  document.body.style.background = `rgb(${code},${code},${code})`;
+  const rows = CODES.map((c, i) => {
+    const line = `${i === cur ? '>' : ' '} grey ${String(c).padStart(2)}  ~ ${nitsOf(c).toFixed(3).padStart(6)} nit   strength ${strengths[i].toFixed(2)}`;
+    return i === cur ? `<span class="cur">${line}</span>` : line;
+  });
+  hud.innerHTML =
+    `Correction: ${cfg.enabled ? 'on' : '<span class="warn">off</span>'}  [C] A/B\n` +
+    `SDR white: ${cfg.sdr_white_nits} nit  [- / +]  (HDR mode: 80 + 4 x Windows "SDR content brightness")\n\n` +
+    rows.join('\n') + `\n  (above ${fadeNits().toFixed(1)} nit: strength 0)\n\n` +
+    `[Up/Down] level   [Left/Right] strength +-${STEP} (Shift +-0.01)   [I] hide text\n` +
+    `Use a maximized window, not fullscreen: fullscreen bypasses DWM and hides the correction\n` +
+    `${status}\n${cfg.path}`;
+}
+
+addEventListener('keydown', e => {
+  if (!cfg) return;
+  const k = e.key;
+  if (k === 'ArrowUp') cur = Math.max(0, cur - 1);
+  else if (k === 'ArrowDown') cur = Math.min(CODES.length - 1, cur + 1);
+  else if (k === 'ArrowLeft' || k === 'ArrowRight') {
+    const d = (e.shiftKey ? 0.01 : STEP) * (k === 'ArrowRight' ? 1 : -1);
+    strengths[cur] = Math.round(Math.min(2, Math.max(-1, strengths[cur] + d)) * 100) / 100;
+    save({ curve: curveFromLevels() });
+  }
+  else if (k === 'c' || k === 'C') { cfg.enabled = !cfg.enabled; save({ enabled: cfg.enabled }); }
+  else if (k === '+' || k === '=' || k === '-') {
+    cfg.sdr_white_nits = Math.max(80, cfg.sdr_white_nits + (k === '-' ? -4 : 4));
+    save({ sdr_white_nits: cfg.sdr_white_nits, curve: curveFromLevels() });
+  }
+  else if (k === 'i' || k === 'I') { hud.classList.toggle('hidden'); return; }
+  else if (k === 'f' || k === 'F') {
+    // Fullscreen goes through independent flip and bypasses DWM, so the correction would not show.
+    if (document.fullscreenElement) document.exitFullscreen();
+    status = 'use a maximized window, not fullscreen: fullscreen bypasses DWM';
+  }
+  else return;
+  e.preventDefault();
+  render();
+});
+
+load().catch(err => { hud.textContent = 'cannot reach tune_server.py: ' + err; });
+</script>
+</body>
+</html>

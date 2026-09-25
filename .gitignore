@@ -1,0 +1,18 @@
+# build output and fetched dependencies
+build/
+third_party/
+dwm_lut/
+__pycache__/
+
+# your own measurements: photos, analysis results and the panel-specific mask
+captures/
+analysis*/
+demura/*.f32
+
+# runtime state and logs written by the tools
+demura_state.json
+demura_settings.json
+*.log
+
+# editor / assistant settings
+.claude/
