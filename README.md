@@ -1,4 +1,4 @@
-# WOLED Near-Black Banding Correction for Windows
+# WOLED Near-Black Banding Compensation for Windows
 
 A do-it-yourself **software demura** for OLED monitors that show vertical or horizontal banding
 near black. You photograph a flat dark grey screen with your phone, the scripts extract the
@@ -18,7 +18,7 @@ approach should apply to other panels with the same banding problem.
 
 ## Results
 
-The same grey 12/255 (~0.3 nit in HDR with 80-nit SDR white), before and after correction.
+The same grey 12/255 (~0.3 nit in HDR with 80-nit SDR white), before and after compensation.
 Both are hand-held phone photos. Exposure and angle differ a little, and the phone exaggerates the
 contrast of both.
 
@@ -46,8 +46,8 @@ Firmware updates are unlikely to fix it. See TFTCentral's article *"Exploring th
 Issue Affecting Some Tandem WOLED Panels"*.
 
 Because the error depends strongly on brightness, **a simple overlay window cannot fix it**. An
-overlay does not know what is underneath, so a fixed correction tuned for dark content would put
-inverted bands on bright content. The correction has to read each pixel, which means doing it
+overlay does not know what is underneath, so a fixed compensation tuned for dark content would put
+inverted bands on bright content. The compensation has to read each pixel, which means doing it
 where Windows composes the final frame, inside DWM.
 
 ## How it works
@@ -70,7 +70,7 @@ phone photos ──► analyze_capture.py ──► make_dwm_mask.py ──► m
      The two are estimated by alternating, and the shots are median-stacked. Moving the camera
      moves the camera field but not the panel pattern, which is what makes them separable.
 3. **Mask** (`make_dwm_mask.py`): applies the pixel-shift centre offset, averages over ±R px, and
-   fades the outermost pixels to no correction. It writes `ln(relative luminance)` as float32.
+   fades the outermost pixels to no compensation. It writes `ln(relative luminance)` as float32.
 4. **Shader** (`dll/dllmain.cpp`): for every composed pixel it computes the luminance in nits
    (scRGB in HDR, SDR white × code value in SDR) and looks up a strength `s(L)` on a curve you tune
    by eye. It then outputs `in · r^(-s)`. Bright content gets `s = 0`, so highlights and the HDR
@@ -191,8 +191,8 @@ Right-click `finish_setup.cmd` → **Run as administrator** once. This marks the
   would allow an unaveraged mask, at some burn-in risk.
 - The mask is measured at one grey level and assumed to scale with brightness. Below about 0.2 nit
   the panel's grainy texture dominates and does not match the mask.
-- The correction is luminance-only: one mask for all channels, applied hue-preserving.
-- Content that DWM does not re-compose keeps its previous correction until it redraws, so config
+- The compensation is luminance-only: one mask for all channels, applied hue-preserving.
+- Content that DWM does not re-compose keeps its previous compensation until it redraws, so config
   changes appear only after the region repaints. `tune.html` forces a repaint.
 - True exclusive-fullscreen games (rare on Windows 11) still bypass DWM.
 - SDR mode (Windows HDR off) is implemented but was only lightly tested. All tuning here was done
