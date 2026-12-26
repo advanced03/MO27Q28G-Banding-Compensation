@@ -1,6 +1,5 @@
-# WOLED Near-Black Banding Compensation for Windows (no Python)
-
-Software demura for OLED monitors with banding near black. It works by taking photo's if *your* panel, generating a mask and appling this system wide inside the Windows Desktop Window Manager (DWN).
+# WOLED Banding Compensation for Windows
+ftware demura for OLED monitors with banding near black. It works by taking photo's if *your* panel, generating a mask and appling this system wide inside the Windows Desktop Window Manager (DWN).
 
 > This injects a DLL into `dwm.exe` and hooks undocumented Windows internals. Anti-cheat software may flag a modified DWM. A Windows update can break it. Use at your own risk.
 
@@ -16,7 +15,7 @@ Software demura for OLED monitors with banding near black. It works by taking ph
 - Visual Studio 2022 Build Tools with **Desktop development with C++**:
 
 ```
-winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+wiwwinget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 ```
 
 ## Menu
@@ -66,7 +65,7 @@ The default curve was tuned on the original author's panel.
 
 - Pixel shift moves the picture, so the mask is averaged and loses sharpness.
 - The mask is measured at one grey level.
-- True exclusive-fullscreen applications bypass DWM. So you won't see the improvements there.
+- True exclusive-fullscreen applications bypass DWM. So you won't se see the improvements theere
 
 ## Credits and license
 
