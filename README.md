@@ -1,54 +1,27 @@
-# WOLED Near-Black Banding Compensation for Windows (no Python)
+# WOLED Banding Compensation for Windows
 
-Software demura for OLED monitors with banding near black. You photograph a flat dark grey screen, the browser builds a mask of *your* panel, and a shader inside the Windows Desktop Window Manager (DWM) compensates it system-wide.
+Software demura for OLED monitors with banding near black. It works by taking photo's if *your* panel, generating a mask and appling this system wide inside the Windows Desktop Window Manager (DWN).
 
-This is a fork of a project for the Gigabyte MO27Q28G, which builds on [dwm_lut](https://github.com/ledoge/dwm_lut). It reduces banding; it does not remove it.
-
-> [!WARNING]
 > This injects a DLL into `dwm.exe` and hooks undocumented Windows internals. Anti-cheat software may flag a modified DWM. A Windows update can break it. Use at your own risk.
 
-## What differs from upstream
+## Changes I've made to this fork
 
 - **No Python.** Control, tuning server and mask generation use PowerShell and the browser.
-- **Windows 11 26H2 (build 26300)** is accepted, with a new `COverlayContext::Present` signature.
-- **One menu** (`banding.cmd`) for building, testing, starting, tuning and uninstalling.
-- **Mask generator** in the browser, with a photo guide and manual corner correction.
-- **New tuning screen:** typed values, SDR brightness conversion, reset and Finish.
-- **Safer start:** requires a passed colour test for the current `dwmcore.dll`.
-- **Removed:** the Ctrl+Alt+Shift+F11 hotkey and the Python analysis tools.
-
-## Status
-
-| Part | State |
-|---|---|
-| DLL hook on build 26300 | Confirmed working on one MO27Q28G |
-| Upstream target, 25H2 build 26200.9457 | Not retested; the `Present` signature was replaced, so it will probably not load |
-| Later menu, tuning and mask generator changes | Not yet verified on Windows |
-| Mask calculation in JavaScript | 0.95 correlation with the Python-generated mask on one photo set |
+- **Added Windows 11 26H2 support.**
+- **Improved UX:** One menu (`banding.cmd`) for building, testing, starting, tuning etc.
 
 ## Requirements
 
-- Windows 11 build 26300
-- 2560×1440 panel
+- Tandem WOLED panel, I tested this on a MO27Q28G.
 - Visual Studio 2022 Build Tools with **Desktop development with C++**:
 
 ```
 winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 ```
 
-MinHook is included in `third_party/minhook`.
-
-## Getting started
-
-Run `banding.cmd`, then:
-
-1. **Build DLL**
-2. **Colour test:** the red and blue blocks must swap colours.
-3. **Start**
-4. **New mask (M):** required unless this is the panel the included `demura/mask.f32` was made from. Every panel is different.
-5. **Tune strength**
-
 ## Menu
+
+Run `banding.cmd` to open the menu.
 
 | Key | Action |
 |---|---|
@@ -93,8 +66,7 @@ The default curve was tuned on the original author's panel.
 
 - Pixel shift moves the picture, so the mask is averaged and loses sharpness.
 - The mask is measured at one grey level.
-- One 2560×1440 display size is supported.
-- True exclusive-fullscreen applications bypass DWM.
+- True exclusive-fullscreen applications bypass DWM. So you won't see the improvements there.
 
 ## Credits and license
 
