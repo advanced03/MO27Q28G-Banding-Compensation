@@ -11,7 +11,7 @@ Software demura for OLED monitors with banding near black. It works by taking ph
 
 ## Requirements
 
-- 1440p Tandem WOLED panel, I tested this on a MO27Q28G.
+- Tandem WOLED panel, I tested this on a MO27Q28G.
 - Visual Studio 2022 Build Tools with **Desktop development with C++**:
 
 ```
@@ -62,7 +62,7 @@ The default curve was tuned on the original author's panel.
 ## Safety
 
 - The DLL is unloaded while a known anti-cheat process is running.
-- If DWM restarts while the DLL is loaded, loading is blocked until you clear the lockout.
+- If DWM restarts while the DLL is loaded, loading is retried after 1 minute. A second restart within an hour blocks loading until you clear the lockout.
 - After `dwmcore.dll` changes, run the colour test again.
 - The autostart script runs from `C:\Program Files\WoledDemura`.
 - Installed files are in `C:\Windows\Temp\demura`; only `config.txt` and the log are writable without admin rights (the log by DWM).

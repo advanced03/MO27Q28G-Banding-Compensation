@@ -106,6 +106,7 @@ function Watch {
   # click-through, tool window, no activate
   [void][W]::SetWindowLong($hw, -20, ([W]::GetWindowLong($hw, -20) -bor 0x080800A0))
   $off = $false; $wasDown = $false; $acSeen = [datetime]::MinValue; $tick = 0
+  $retryAt = [datetime]::MinValue
   while ($true) {
     Start-Sleep -Milliseconds 100
     [Windows.Forms.Application]::DoEvents()
@@ -121,10 +122,14 @@ function Watch {
       $id, $boot = $inj.Split("|")
       if ($boot -ne (Get-Boot)) { Remove-Item "$dest\injected.txt" }
       elseif ([int]$id -ne (Get-Dwm).Id) {
-        Set-Content "$dest\lockout.txt" (Get-Date); Remove-Item "$dest\injected.txt" }
+        # eerste herstart binnen een uur: na 1 minuut opnieuw; tweede: blokkeren
+        Add-Content "$dest\crashes.txt" (Get-Date).ToString("s")
+        $recent = @(Get-Content "$dest\crashes.txt" | Where-Object { [datetime]$_ -gt (Get-Date).AddHours(-1) })
+        if ($recent.Count -ge 2) { Set-Content "$dest\lockout.txt" (Get-Date) } else { $retryAt = (Get-Date).AddSeconds(60) }
+        Remove-Item "$dest\injected.txt" }
     }
     if (Get-Process $antiCheat -ErrorAction SilentlyContinue) { $acSeen = Get-Date }
-    if ($off -or ((Get-Date) - $acSeen).TotalSeconds -lt 15) { Remove-Dll } else { Add-Dll }
+    if ($off -or ((Get-Date) - $acSeen).TotalSeconds -lt 15) { Remove-Dll } elseif ((Get-Date) -ge $retryAt) { Add-Dll }
     if (Get-Loaded) {
       $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
       [void][W]::SetWindowPos($hw, [IntPtr](-1), $b.Right - 1, $b.Bottom - 1, 1, 1, 0x50)
@@ -285,7 +290,7 @@ function Invoke-Action($name) {
     "stop"   { if (Test-Path $dest) { Stop-Demura }; "Stopped" }
     "autoon" { Assert-Tested; Install-App; Register-Autostart; "Autostart enabled" }
     "autooff" { if (Get-ScheduledTask $task -ErrorAction SilentlyContinue) { Unregister-ScheduledTask $task -Confirm:$false }; "Autostart disabled" }
-    "unlock"  { Remove-Item "$dest\lockout.txt","$dest\injected.txt" -ErrorAction SilentlyContinue; "Lockout cleared" }
+    "unlock"  { Remove-Item "$dest\lockout.txt","$dest\injected.txt","$dest\crashes.txt" -ErrorAction SilentlyContinue; "Lockout cleared" }
     "uninstall" { Uninstall }
   }
 }
