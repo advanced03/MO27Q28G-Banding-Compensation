@@ -1,5 +1,5 @@
 # WOLED Banding Compensation for Windows
-ftware demura for OLED monitors with banding near black. It works by taking photo's if *your* panel, generating a mask and appling this system wide inside the Windows Desktop Window Manager (DWN).
+Software demura for OLED monitors with banding near black. It works by taking photos of *your* panel, generating a mask and applying this system wide inside the Windows Desktop Window Manager (DWM).
 
 > This injects a DLL into `dwm.exe` and hooks undocumented Windows internals. Anti-cheat software may flag a modified DWM. A Windows update can break it. Use at your own risk.
 
@@ -11,11 +11,11 @@ ftware demura for OLED monitors with banding near black. It works by taking phot
 
 ## Requirements
 
-- Tandem WOLED panel, I tested this on a MO27Q28G.
+- 1440p Tandem WOLED panel, I tested this on a MO27Q28G.
 - Visual Studio 2022 Build Tools with **Desktop development with C++**:
 
 ```
-wiwwinget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 ```
 
 ## Menu
@@ -41,7 +41,15 @@ Ctrl+Alt+Shift+F12 toggles the correction.
 
 Choose **M** and follow the guide on the page: 9 to 11 JPG or PNG photos of the grey screen, taken in a dark room from different positions. Check the four corners in each photo, install the mask, then tune again. **Restore previous mask** goes one step back.
 
-**Refine current mask** photographs the screen with the correction on and adds half of the leftover pattern to the current mask. Tune the strength first. One round is usually enough; restore the previous mask if it looks worse.
+## Refining a mask
+
+**Refine current mask** removes part of the banding that is still visible with the correction on. Start the correction and tune the strength first, then tick the option and take new photos at the same grey level.
+
+1. A leftover mask is calculated from the new photos, the same way as a normal mask.
+2. The photos are split into two groups. If these do not agree enough, the leftover is mostly noise and nothing is changed.
+3. Otherwise, per pixel: `new = old + 0.5 × leftover`. Areas that are still too bright get more correction, overcorrected areas get less.
+
+Only half is added because a measurement is never perfect. One round is usually enough; use **Restore previous mask** if it looks worse.
 
 ## Tuning
 
@@ -65,7 +73,7 @@ The default curve was tuned on the original author's panel.
 
 - Pixel shift moves the picture, so the mask is averaged and loses sharpness.
 - The mask is measured at one grey level.
-- True exclusive-fullscreen applications bypass DWM. So you won't se see the improvements theere
+- True exclusive-fullscreen applications bypass DWM. So you won't see the improvements there.
 
 ## Credits and license
 
