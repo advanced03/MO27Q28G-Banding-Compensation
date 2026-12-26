@@ -1,4 +1,4 @@
-# WOLED Banding Compensation for Windows
+# WOLED Near-Black Banding Compensation for Windows (no Python)
 
 Software demura for OLED monitors with banding near black. It works by taking photo's if *your* panel, generating a mask and appling this system wide inside the Windows Desktop Window Manager (DWN).
 
