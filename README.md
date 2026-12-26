@@ -1,8 +1,8 @@
 # WOLED Near-Black Banding Compensation for Windows (no Python)
 
-Software demura for WOLED monitors with banding near black. You photograph a flat dark grey screen, the browser builds a mask of *your* panel, and a shader inside the Windows Desktop Window Manager (DWM) compensates it system-wide.
+Software demura for OLED monitors with banding near black. You photograph a flat dark grey screen, the browser builds a mask of *your* panel, and a shader inside the Windows Desktop Window Manager (DWM) compensates it system-wide.
 
-Since this relies on a smartphone camera, don't expect miracles. It won't fully fix your banding, but it can help to reduce it.
+This is a fork of a project for the Gigabyte MO27Q28G, which builds on [dwm_lut](https://github.com/ledoge/dwm_lut). It reduces banding; it does not remove it.
 
 > [!WARNING]
 > This injects a DLL into `dwm.exe` and hooks undocumented Windows internals. Anti-cheat software may flag a modified DWM. A Windows update can break it. Use at your own risk.
@@ -68,6 +68,8 @@ Ctrl+Alt+Shift+F12 toggles the correction.
 ## Making a mask
 
 Choose **M** and follow the guide on the page: 9 to 11 JPG or PNG photos of the grey screen, taken in a dark room from different positions. Check the four corners in each photo, install the mask, then tune again. **Restore previous mask** goes one step back.
+
+**Refine current mask** photographs the screen with the correction on and adds half of the leftover pattern to the current mask. Tune the strength first. One round is usually enough; restore the previous mask if it looks worse.
 
 ## Tuning
 

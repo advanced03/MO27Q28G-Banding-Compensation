@@ -158,12 +158,14 @@ function Tune($page = "") {
     $next = $srv.GetContextAsync()
     if (-not $next.Wait(180000)) { break }  # pagina weg: server stopt na 3 minuten
     $c = $next.Result; $rq = $c.Request; $rs = $c.Response
-    $done = $false
+    $done = $false; $bin = $null
     $type = "application/json"; $body = "{}"
     try {
       if ($rq.Url.AbsolutePath -eq "/api/finish" -and $rq.HttpMethod -eq "POST") {
         if ($rq.Headers["Origin"] -ne "http://localhost:8766") { throw "unexpected origin" }
         $done = $true
+      } elseif ($rq.Url.AbsolutePath -eq "/api/mask" -and $rq.HttpMethod -eq "GET") {
+        $bin = [IO.File]::ReadAllBytes("$dest\mask.f32"); $type = "application/octet-stream"
       } elseif ($rq.Url.AbsolutePath -in "/api/mask", "/api/mask/restore") {
         if ($rq.HttpMethod -ne "POST" -or $rq.Headers["Origin"] -ne "http://localhost:8766") { throw "unexpected origin" }
         if ($rq.Url.AbsolutePath -eq "/api/mask") {
@@ -193,7 +195,7 @@ function Tune($page = "") {
         $type = "text/html; charset=utf-8"; $body = [IO.File]::ReadAllText("$here\" + $(if ($rq.Url.AbsolutePath -eq "/") { "tune.html" } else { $rq.Url.AbsolutePath.TrimStart("/") }))
       } else { $rs.StatusCode = 404 }
     } catch { $rs.StatusCode = 400; Write-Host $_ }
-    $b = [Text.Encoding]::UTF8.GetBytes($body)
+    if ($bin) { $b = $bin } else { $b = [Text.Encoding]::UTF8.GetBytes($body) }
     $rs.ContentType = $type; $rs.OutputStream.Write($b, 0, $b.Length); $rs.Close()
     if ($done) { break }
   }

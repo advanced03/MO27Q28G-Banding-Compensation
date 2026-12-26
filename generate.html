@@ -5,6 +5,8 @@ button,a.b{font:inherit;color:#eee;background:#222;border:1px solid #444;border-
 canvas{max-width:100%;display:block;margin:12px 0;cursor:crosshair}
 </style></head><body>
 <h2>New mask</h2>
+<p><label><input type="checkbox" id="refine"> <b>Refine current mask</b> (photograph with the correction on)</label></p>
+<p id="refinehelp" hidden>Start the correction (menu 3) and tune the strength first. Use the same grey level as before. In the grey screen, Ctrl+Alt+Shift+F12 must visibly change the picture; leave the correction on.</p>
 <p>1. <a class="b" href="/banding_test.html" target="_blank">Open grey screen</a> press <b>4</b>, maximize with F11, press <b>I</b>. Take 9 to 11 photos in a dark room, from different positions, whole screen in view.</p>
 <details open><summary><b>How to take good photos</b></summary><ul>
 <li>Set refresh rate, HDR and brightness as you normally use them. Let the monitor be on for 30 minutes.</li>
@@ -81,8 +83,12 @@ function rectify(){ // homografie: schermvlak (0..1) naar foto
 async function compute(){$('pick').hidden=true;if(shots.length<6)return say('Use at least 6 photos.');
  say('Calculating, this can take a minute...');await new Promise(r=>setTimeout(r,50));
  const r=corr(profile(estimate(shots.filter((_,i)=>i%2))),profile(estimate(shots.filter((_,i)=>!(i%2)))));
- if(!(r>=.7))return say(`Photos do not agree (${(r*100|0)}%). Retake them; no mask was made.`);
+ const refine=$('refine').checked;
+ if(!(r>=(refine?.5:.7)))return say(refine?`Leftover pattern is mostly noise (${(r*100|0)}%). Nothing reliable to add.`:`Photos do not agree (${(r*100|0)}%). Retake them; no mask was made.`);
  mask=makeMask(estimate(shots));
+ if(refine){const res=await fetch('/api/mask');if(!res.ok)return say('Could not read the current mask.');
+  const old=new Float32Array(await res.arrayBuffer());
+  for(let i=0;i<mask.length;i++)mask[i]=Math.min(.4,Math.max(-.4,old[i]+.5*mask[i]));}
  const p=$('preview');p.width=W;p.height=H;p.hidden=false;const c=p.getContext('2d'),o=c.createImageData(W,H);
  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const v=128+mask[y*4*SW+x*4]*640,i=(y*W+x)*4;o.data[i]=o.data[i+1]=o.data[i+2]=v;o.data[i+3]=255;}
  c.putImageData(o,0,0);say(`Photos agree ${(r*100|0)}%. You should see mainly vertical bands.`);$('install').hidden=false;}
@@ -94,6 +100,9 @@ $('next').onclick=()=>{if(pts.length!==4)return say('Click 4 corners first.');sa
 $('install').onclick=async()=>{try{await post('/api/mask',mask);await post('/api/config',JSON.stringify({enabled:true}));say('Mask installed. Now tune the strength.');}catch(e){say(e.message);}};
 $('restore').onclick=async()=>{try{await post('/api/mask/restore');say('Previous mask restored.');}catch(e){say(e.message);}};
 $('done').onclick=async()=>{await post('/api/config',JSON.stringify({enabled:true}));await post('/api/finish');document.body.textContent='You can close this tab.';window.close();};
-post('/api/config',JSON.stringify({enabled:false}));   // correctie uit tijdens het fotograferen
+// nieuw masker: correctie uit tijdens het fotograferen; verfijnen: correctie aan
+const setMode=()=>{const on=$('refine').checked;$('refinehelp').hidden=!on;post('/api/config',JSON.stringify({enabled:on}));
+ $('install').hidden=true;$('preview').hidden=true;$('pick').hidden=true;$('files').value='';say('');};
+$('refine').onchange=setMode;setMode();
 setInterval(()=>fetch('/api/config').catch(()=>{}),30000);
 </script></body></html>
