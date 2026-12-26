@@ -1,0 +1,452 @@
+# PowerShell port of demura_ctl.py and tune_server.py (GPL-3.0). No Python needed.
+param([string]$cmd = "menu")
+$ErrorActionPreference = "Stop"
+[Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::InvariantCulture
+$here = $PSScriptRoot
+$dest = "$env:SystemRoot\Temp\demura"
+$dll  = "$dest\dwm_demura.dll"
+$cfg  = "$dest\config.txt"
+$task = "WOLED Demura"
+$app  = "$env:ProgramFiles\WoledDemura"   # alleen beheerders kunnen hier schrijven
+$antiCheat = "vgc","easyanticheat","easyanticheat_eos","beservice","beservice_x64","eaanticheat.gameservice","faceitservice","faceit","gamemon","gamemon64","sguard64","pnkbstra"
+
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class W {
+ [DllImport("kernel32")] public static extern IntPtr OpenProcess(uint a, bool i, int p);
+ [DllImport("kernel32")] public static extern IntPtr VirtualAllocEx(IntPtr h, IntPtr a, IntPtr s, uint t, uint p);
+ [DllImport("kernel32")] public static extern bool VirtualFreeEx(IntPtr h, IntPtr a, IntPtr s, uint t);
+ [DllImport("kernel32")] public static extern bool WriteProcessMemory(IntPtr h, IntPtr a, byte[] b, IntPtr s, IntPtr w);
+ [DllImport("kernel32")] public static extern IntPtr CreateRemoteThread(IntPtr h, IntPtr a, IntPtr s, IntPtr f, IntPtr arg, uint fl, IntPtr id);
+ [DllImport("kernel32")] public static extern uint WaitForSingleObject(IntPtr h, uint ms);
+ [DllImport("kernel32")] public static extern bool CloseHandle(IntPtr h);
+ [DllImport("kernel32", CharSet=CharSet.Unicode)] public static extern IntPtr GetModuleHandleW(string n);
+ [DllImport("kernel32", CharSet=CharSet.Ansi)] public static extern IntPtr GetProcAddress(IntPtr m, string n);
+ [DllImport("user32")] public static extern short GetAsyncKeyState(int k);
+ [DllImport("user32")] public static extern int GetWindowLong(IntPtr h, int i);
+ [DllImport("user32")] public static extern int SetWindowLong(IntPtr h, int i, int v);
+ [DllImport("user32")] public static extern bool ShowWindow(IntPtr h, int c);
+ [DllImport("user32")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
+}
+"@
+
+function Get-Dwm {
+  $s = (Get-Process -Id $PID).SessionId
+  Get-Process dwm | Where-Object SessionId -eq $s | Select-Object -First 1
+}
+function Get-Loaded { (Get-Dwm).Modules | Where-Object ModuleName -eq "dwm_demura.dll" }
+function Get-Boot { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString("s") }
+
+function Invoke-Remote([IntPtr]$h, [string]$fn, [IntPtr]$arg) {
+  $f = [W]::GetProcAddress([W]::GetModuleHandleW("kernel32.dll"), $fn)
+  $t = [W]::CreateRemoteThread($h, 0, 0, $f, $arg, 0, 0)
+  if ($t -eq [IntPtr]::Zero) { throw "CreateRemoteThread failed" }
+  [void][W]::WaitForSingleObject($t, 10000); [void][W]::CloseHandle($t)
+}
+
+function Add-Dll([switch]$untested) {
+  if (Test-Path "$dest\lockout.txt") { Write-Host "Blocked after a DWM crash (use "Clear crash lockout")."; return }
+  $hash = (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash
+  if (-not $untested -and @(Get-Content "$dest\trusted.txt" -ErrorAction SilentlyContinue) -notcontains $hash) {
+    Write-Host "This dwmcore.dll has not been tested yet. Run the test first."; return }
+  $p = Get-Dwm
+  if (Get-Loaded) { return }
+  $h = [W]::OpenProcess(0x43A, $false, $p.Id)
+  if ($h -eq [IntPtr]::Zero) { throw "OpenProcess(dwm) failed" }
+  $bytes = [Text.Encoding]::Unicode.GetBytes("$dll`0")
+  $mem = [W]::VirtualAllocEx($h, 0, $bytes.Length, 0x3000, 4)
+  [void][W]::WriteProcessMemory($h, $mem, $bytes, $bytes.Length, 0)
+  "$($p.Id)|$(Get-Boot)" | Set-Content "$dest\injected.txt"
+  Invoke-Remote $h "LoadLibraryW" $mem
+  [void][W]::VirtualFreeEx($h, $mem, 0, 0x8000); [void][W]::CloseHandle($h)
+  if (Get-Loaded) { Write-Host "Loaded into DWM" }
+  else { Remove-Item "$dest\injected.txt"; Write-Host "The DLL refused to load, see $dest\dwm_demura.log" }
+}
+
+function Remove-Dll {
+  $m = Get-Loaded
+  if ($m) {
+    $h = [W]::OpenProcess(0x43A, $false, (Get-Dwm).Id)
+    Invoke-Remote $h "FreeLibrary" $m.BaseAddress
+    [void][W]::CloseHandle($h)
+  }
+  if (-not (Get-Loaded)) { Remove-Item "$dest\injected.txt" -ErrorAction SilentlyContinue }
+}
+
+function Install-Files {
+  if (-not (Test-Path "$here\build\dwm_demura.dll")) { throw "Build the DLL first" }
+  if ((Test-Path $dest) -and (Get-Loaded)) { throw "The DLL is still loaded, choose Stop first" }
+  New-Item -ItemType Directory -Force $dest | Out-Null
+  Copy-Item "$here\build\dwm_demura.dll","$here\demura\mask.f32" $dest -Force
+  if (-not (Test-Path $cfg)) { Copy-Item "$here\demura\config.txt" $cfg }
+  $log = "$dest\dwm_demura.log"
+  if (-not (Test-Path $log)) { New-Item $log | Out-Null }
+  Set-Content "$env:SystemRoot\Temp\dwm_lut_log_path.txt" $log -Encoding ascii
+  icacls $dest /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-90-0:(OI)(CI)RX" "${env:USERNAME}:(OI)(CI)RX" | Out-Null
+  icacls "$dest\*" /reset | Out-Null
+  icacls $cfg /grant "${env:USERNAME}:M" | Out-Null
+  icacls $log /grant "*S-1-5-90-0:M" | Out-Null
+  icacls "$env:SystemRoot\Temp\dwm_lut_log_path.txt" /grant "*S-1-5-90-0:R" | Out-Null
+}
+
+function Set-Key($key, $val) {
+  $t = @(Get-Content $cfg) | ForEach-Object { if ($_ -match "^$key=") { "$key=$val" } else { $_ } }
+  Set-Content $cfg $t -Encoding ascii
+}
+
+function Watch {
+  $new = $false
+  $mutex = New-Object Threading.Mutex($true, "Global\WoledDemura", [ref]$new)
+  if (-not $new) { return }
+  Remove-Item "$dest\stop.flag" -ErrorAction SilentlyContinue
+  Add-Type -AssemblyName System.Windows.Forms
+  $pin = New-Object Windows.Forms.Form
+  $pin.FormBorderStyle = "None"; $pin.ShowInTaskbar = $false; $pin.BackColor = "Black"; $pin.Opacity = 0.004
+  $hw = $pin.Handle
+  # click-through, tool window, no activate
+  [void][W]::SetWindowLong($hw, -20, ([W]::GetWindowLong($hw, -20) -bor 0x080800A0))
+  $off = $false; $wasDown = $false; $acSeen = [datetime]::MinValue; $tick = 0
+  while ($true) {
+    Start-Sleep -Milliseconds 100
+    [Windows.Forms.Application]::DoEvents()
+    $down = $true
+    foreach ($k in 0x11,0x12,0x10,0x7B) { if (-not ([W]::GetAsyncKeyState($k) -band 0x8000)) { $down = $false } }
+    if ($down -and -not $wasDown) { $off = -not $off; $tick = 0 }
+    $wasDown = $down
+    if ($tick-- -gt 0) { continue }
+    $tick = 20
+    if (Test-Path "$dest\stop.flag") { Remove-Dll; Remove-Item "$dest\stop.flag"; return }
+    $inj = Get-Content "$dest\injected.txt" -ErrorAction SilentlyContinue
+    if ($inj) {
+      $id, $boot = $inj.Split("|")
+      if ($boot -ne (Get-Boot)) { Remove-Item "$dest\injected.txt" }
+      elseif ([int]$id -ne (Get-Dwm).Id) {
+        Set-Content "$dest\lockout.txt" (Get-Date); Remove-Item "$dest\injected.txt" }
+    }
+    if (Get-Process $antiCheat -ErrorAction SilentlyContinue) { $acSeen = Get-Date }
+    if ($off -or ((Get-Date) - $acSeen).TotalSeconds -lt 15) { Remove-Dll } else { Add-Dll }
+    if (Get-Loaded) {
+      $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+      [void][W]::SetWindowPos($hw, [IntPtr](-1), $b.Right - 1, $b.Bottom - 1, 1, 1, 0x50)
+    } else { [void][W]::ShowWindow($hw, 0) }
+  }
+}
+
+function Read-Cfg($file) {
+  $o = @{ enabled = $true; sdr_white_nits = 80.0; curve = @(); path = $file }
+  foreach ($l in Get-Content $file) {
+    if ($l -match "^enabled=(.*)") { $o.enabled = $Matches[1].Trim() -ne "0" }
+    if ($l -match "^sdr_white_nits=(.*)") { $o.sdr_white_nits = [double]$Matches[1] }
+    if ($l -match "^curve=(.*)") { $o.curve = @($Matches[1].Split(",") | ForEach-Object { $n, $s = $_.Split(":"); ,@([double]$n, [double]$s) }) }
+  }
+  $o
+}
+
+function Get-Cfg {
+  $o = Read-Cfg $cfg
+  $o.defaults = (Read-Cfg "$here\demura\config.txt").curve
+  $o | ConvertTo-Json -Depth 4 -Compress
+}
+
+function Tune($page = "") {
+  if (-not (Test-Path $cfg)) { throw "Not installed yet: run the test first" }
+  $url = "http://localhost:8766/"
+  $srv = New-Object Net.HttpListener; $srv.Prefixes.Add($url)
+  try { $srv.Start() } catch { explorer.exe "$url$page"; return }  # al actief: alleen openen
+  explorer.exe "$url$page"
+  while ($true) {
+    $next = $srv.GetContextAsync()
+    if (-not $next.Wait(180000)) { break }  # pagina weg: server stopt na 3 minuten
+    $c = $next.Result; $rq = $c.Request; $rs = $c.Response
+    $done = $false
+    $type = "application/json"; $body = "{}"
+    try {
+      if ($rq.Url.AbsolutePath -eq "/api/finish" -and $rq.HttpMethod -eq "POST") {
+        if ($rq.Headers["Origin"] -ne "http://localhost:8766") { throw "unexpected origin" }
+        $done = $true
+      } elseif ($rq.Url.AbsolutePath -in "/api/mask", "/api/mask/restore") {
+        if ($rq.HttpMethod -ne "POST" -or $rq.Headers["Origin"] -ne "http://localhost:8766") { throw "unexpected origin" }
+        if ($rq.Url.AbsolutePath -eq "/api/mask") {
+          $ms = New-Object IO.MemoryStream; $rq.InputStream.CopyTo($ms)
+          if ($ms.Length -ne 2560 * 1440 * 4) { throw "wrong mask size" }
+          Copy-Item "$dest\mask.f32" "$dest\mask.prev" -Force
+          [IO.File]::WriteAllBytes("$dest\mask.new", $ms.ToArray())
+        } else {
+          if (-not (Test-Path "$dest\mask.prev")) { throw "No previous mask" }
+          Copy-Item "$dest\mask.prev" "$dest\mask.new" -Force
+        }
+        Move-Item "$dest\mask.new" "$dest\mask.f32" -Force
+        Copy-Item "$dest\mask.f32" "$here\demura\mask.f32" -Force   # anders zet de kleurentest het oude masker terug
+      } elseif ($rq.Url.AbsolutePath -eq "/api/config") {
+        if ($rq.HttpMethod -eq "POST") {
+          if ($rq.Headers["Origin"] -ne "http://localhost:8766") { throw "unexpected origin" }
+          $j = (New-Object IO.StreamReader($rq.InputStream)).ReadToEnd() | ConvertFrom-Json
+          if ($null -ne $j.enabled) { Set-Key "enabled" ([int][bool]$j.enabled) }
+          if ($null -ne $j.sdr_white_nits) { Set-Key "sdr_white_nits" ([double]$j.sdr_white_nits) }
+          if ($j.curve) {
+            $k = $j.curve | Sort-Object { [double]$_[0] } | ForEach-Object { "{0:G4}:{1:F3}" -f [double]$_[0], [double]$_[1] }
+            Set-Key "curve" ($k -join ",")
+          }
+        }
+        $body = Get-Cfg
+      } elseif ($rq.Url.AbsolutePath -in "/", "/tune.html", "/generate.html", "/banding_test.html") {
+        $type = "text/html; charset=utf-8"; $body = [IO.File]::ReadAllText("$here\" + $(if ($rq.Url.AbsolutePath -eq "/") { "tune.html" } else { $rq.Url.AbsolutePath.TrimStart("/") }))
+      } else { $rs.StatusCode = 404 }
+    } catch { $rs.StatusCode = 400; Write-Host $_ }
+    $b = [Text.Encoding]::UTF8.GetBytes($body)
+    $rs.ContentType = $type; $rs.OutputStream.Write($b, 0, $b.Length); $rs.Close()
+    if ($done) { break }
+  }
+  $srv.Stop()
+}
+
+function Test-Watcher {
+  $m = $null
+  if ([Threading.Mutex]::TryOpenExisting("Global\WoledDemura", [ref]$m)) { $m.Dispose(); return $true }
+  return $false
+}
+
+function Stop-Demura {
+  Set-Content "$dest\stop.flag" 1
+  for ($i = 0; $i -lt 50 -and (Test-Watcher); $i++) { Start-Sleep -Milliseconds 200 }
+  Remove-Dll
+  Remove-Item "$dest\stop.flag" -ErrorAction SilentlyContinue
+}
+
+function Uninstall {
+  Say "This removes autostart, the loaded DLL, installed files and your tuning. [Y/N]" Yellow
+  $k = Read-Key 20 "Cancelling"
+  if (-not $k -or "$($k.Key)" -ne "Y") { Say "Cancelled, nothing was removed."; return }
+  if (Get-ScheduledTask $task -ErrorAction SilentlyContinue) { Unregister-ScheduledTask $task -Confirm:$false; "Removed autostart task" }
+  if (Test-Path $dest) {
+    Stop-Demura
+    if (Get-Loaded) { Write-Host "The DLL is still loaded. Reboot and run Uninstall again." -ForegroundColor Yellow; return }
+    Remove-Item $dest -Recurse -Force; "Removed $dest"
+  }
+  $p = "$env:SystemRoot\Temp\dwm_lut_log_path.txt"
+  if ((Test-Path $p) -and (Get-Content $p) -like "$dest\*") { Remove-Item $p -Force; "Removed $p" }
+  if (Test-Path $app) { Remove-Item $app -Recurse -Force; "Removed $app" }
+  Write-Host "Uninstalled. You can now delete this folder: $here" -ForegroundColor Green
+}
+
+function Open-Page($page) {
+  if (-not (Test-Path $cfg)) { throw "Not installed yet: run the test first" }
+  Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" $page"
+}
+
+function Test-Trusted {
+  $hash = (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash
+  @(Get-Content "$dest\trusted.txt","$dest\passed.txt" -ErrorAction SilentlyContinue) -contains $hash
+}
+
+function Assert-Tested {
+  if (-not (Test-Path $dll) -or -not (Test-Trusted)) { throw "Run the colour test first (also needed after a Windows update)" }
+}
+
+# Vaste kopie van het script, zodat de map met de download verplaatst of weggegooid mag worden
+function Install-App {
+  New-Item -ItemType Directory -Force $app | Out-Null
+  Copy-Item $PSCommandPath "$app\banding.ps1" -Force
+}
+
+function Register-Autostart {
+  $a = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$app\banding.ps1`" watch"
+  $t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; $t.Delay = "PT30S"
+  $o = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0
+  Register-ScheduledTask $task -Action $a -Trigger $t -Settings $o -RunLevel Highest -Force | Out-Null
+}
+
+function Start-Demura {
+  Assert-Tested
+  if (Test-Path "$dest\lockout.txt") { throw "Locked out after a DWM crash. Check the log, then clear the lockout." }
+  Stop-Demura   # een draaiende (oudere) watcher eerst vervangen
+  (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash | Set-Content "$dest\trusted.txt"
+  Install-App
+  if (Get-ScheduledTask $task -ErrorAction SilentlyContinue) { Register-Autostart }
+  Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$app\banding.ps1`" watch"
+  for ($i = 0; $i -lt 40 -and -not (Get-Loaded); $i++) { Start-Sleep -Milliseconds 250 }
+  if (-not (Get-Loaded)) { throw "Not loaded. Close anti-cheat games and check $dest\dwm_demura.log" }
+  Write-Host "Started. On/off: Ctrl+Alt+Shift+F12" -ForegroundColor Green
+}
+
+function Invoke-Action($name) {
+  switch ($name) {
+    "build"  { Build-Dll }
+    "test"   { Test-Hook }
+    "start"  { Start-Demura }
+    "mask"   { Open-Page "mask"; Say "Mask generator opened in your browser." }
+    "tune"   {
+      if (-not (Test-Path $cfg)) { throw "Not installed yet: run the test first" }
+      Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" tune"
+      Say "Tuning screen opened in your browser."
+    }
+    "stop"   { if (Test-Path $dest) { Stop-Demura }; "Stopped" }
+    "autoon" { Assert-Tested; Install-App; Register-Autostart; "Autostart enabled" }
+    "autooff" { if (Get-ScheduledTask $task -ErrorAction SilentlyContinue) { Unregister-ScheduledTask $task -Confirm:$false }; "Autostart disabled" }
+    "unlock"  { Remove-Item "$dest\lockout.txt","$dest\injected.txt" -ErrorAction SilentlyContinue; "Lockout cleared" }
+    "uninstall" { Uninstall }
+  }
+}
+
+function Read-Key([int]$seconds = 0, [string]$label = "") {
+  while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
+  $end = (Get-Date).AddSeconds($seconds); $shown = -1
+  while ($seconds -eq 0 -or (Get-Date) -lt $end) {
+    if ([Console]::KeyAvailable) { if ($label) { Write-Host "" }; return [Console]::ReadKey($true) }
+    $left = [int][Math]::Ceiling(($end - (Get-Date)).TotalSeconds)
+    if ($label -and $seconds -and $left -ne $shown) { Write-Host ("`r   $label in {0}s  " -f $left) -NoNewline -ForegroundColor DarkGray; $shown = $left }
+    Start-Sleep -Milliseconds 50
+  }
+  if ($label) { Write-Host "" }
+}
+
+function Say($text, $color = "Gray") { Write-Host "   $text" -ForegroundColor $color }
+
+function Build-Dll {
+  $log = "$here\build.log"
+  $p = Start-Process cmd.exe -ArgumentList "/c `"`"$here\build_dll.cmd`" > `"$log`" 2>&1`"" -WorkingDirectory $here -NoNewWindow -PassThru
+  [void]$p.Handle
+  $start = Get-Date; $i = 0
+  while (-not $p.HasExited) {
+    Write-Host ("`r   {0} Building... {1}s " -f "|/-\"[$i++ % 4], [int]((Get-Date) - $start).TotalSeconds) -NoNewline -ForegroundColor Cyan
+    Start-Sleep -Milliseconds 120
+  }
+  Write-Host ""
+  if ($p.ExitCode -eq 0 -and (Test-Path "$here\build\dwm_demura.dll")) { Say "[OK] DLL built." Green }
+  else {
+    Get-Content $log | Select-String "error" | Select-Object -First 8 | ForEach-Object { Say $_.Line Red }
+    throw "Build failed, full output: $log"
+  }
+}
+
+function Show-Swatches {
+  Write-Host ""
+  foreach ($row in 1..4) {
+    $a = "              "; $b = $a
+    if ($row -eq 2) { $a = "  LEFT = RED  "; $b = " RIGHT = BLUE " }
+    Write-Host "     " -NoNewline
+    Write-Host $a -NoNewline -BackgroundColor Red -ForegroundColor White
+    Write-Host "    " -NoNewline
+    Write-Host $b -BackgroundColor Blue -ForegroundColor White
+  }
+  Write-Host ""
+}
+
+function Test-Hook {
+  if (-not (Test-Path "$here\build\dwm_demura.dll")) { throw "Build the DLL first" }
+  if (Test-Path $dest) { Stop-Demura }
+  Install-Files; Set-Key "debug_swap_red_blue" 1
+  $ok = $false
+  try {
+    Add-Dll -untested
+    if (-not (Get-Loaded)) { throw "The DLL is not loaded, see $dest\dwm_demura.log" }
+    Start-Sleep -Milliseconds 800
+    Show-Swatches
+    Say "Did the blocks swap colours? [Y/N]" Yellow
+    do { $k = Read-Key 30 "No answer counts as 'no'" } while ($k -and "$($k.Key)" -notin "Y","N")
+    $ok = $k -and "$($k.Key)" -eq "Y"
+  } finally { Set-Key "debug_swap_red_blue" 0; Remove-Dll }
+  if (-not $ok) { throw "Test not passed. Do not start; check $dest\dwm_demura.log" }
+  Set-Content "$dest\passed.txt" (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash
+  Say "[OK] Test passed." Green
+  Say "Start the correction now? [Y/N]" Yellow
+  $k = Read-Key 10 "Skipping"
+  if ($k -and "$($k.Key)" -eq "Y") { Invoke-Action "start" }
+}
+
+function Get-State {
+  $hash = (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash
+  @{ built = Test-Path "$here\build\dwm_demura.dll"
+     tested = @(Get-Content "$dest\trusted.txt","$dest\passed.txt" -ErrorAction SilentlyContinue) -contains $hash
+     loaded = [bool](Get-Loaded); watcher = Test-Watcher
+     auto = [bool](Get-ScheduledTask $task -ErrorAction SilentlyContinue)
+     locked = Test-Path "$dest\lockout.txt"
+     updated = (Test-Path "$dest\trusted.txt") -and -not (Test-Trusted) }
+}
+
+function Get-Next($s) {
+  if ($s.updated) { return "2", "Windows was updated. Run the colour test again." }
+  if ($s.locked) { return "8", "DWM crashed earlier. Check the log, then clear the lockout." }
+  if ($s.watcher) { return "4", "Running. Tune the strength until the stripes fade." }
+  if ($s.tested) { return "3", "Ready. Start the correction." }
+  if ($s.built) { return "2", "DLL is built. Run the colour test." }
+  return "1", "First time here: build the DLL."
+}
+
+$items = @(
+  @("1","SETUP","Build DLL","build","Compile the DLL (needed once)"),
+  @("2","SETUP","Colour test","test","Check that the correction reaches the screen"),
+  @("3","USE","Start","start","Turn the correction on"),
+  @("4","USE","Tune strength","tune","Open the tuning screen in your browser"),
+  @("5","USE","Stop","stop","Turn the correction off"),
+  @("6","SYSTEM","Enable autostart","autoon","Start automatically when you sign in"),
+  @("7","SYSTEM","Disable autostart","autooff","Do not start when you sign in"),
+  @("8","SYSTEM","Clear crash lockout","unlock","Allow loading again after a DWM crash"),
+  @("9","SYSTEM","Uninstall","uninstall","Remove everything that was installed"),
+  @("M","SYSTEM","New mask","mask","Make a mask from new photos"),
+  @("0","SYSTEM","Exit","exit","Close (a running correction stays on)"))
+
+function Show-Screen($s, $sel, $next) {
+  Clear-Host
+  Write-Host ""
+  Write-Host "   WOLED BANDING COMPENSATION   " -BackgroundColor DarkCyan -ForegroundColor White -NoNewline
+  Write-Host "  MO27Q28G" -ForegroundColor DarkGray
+  Write-Host ""
+  foreach ($p in @(@("Correction",$s.loaded,"ON","off"), @("Autostart",$s.auto,"enabled","disabled"))) {
+    Write-Host ("   {0,-12}" -f $p[0]) -NoNewline -ForegroundColor DarkGray
+    if ($p[1]) { Write-Host "* $($p[2])" -ForegroundColor Green } else { Write-Host "- $($p[3])" -ForegroundColor DarkGray }
+  }
+  if ($s.locked) { Say "! Locked out after a DWM crash" Red }
+  $group = ""
+  for ($i = 0; $i -lt $items.Count; $i++) {
+    $it = $items[$i]
+    if ($it[1] -ne $group) { $group = $it[1]; Write-Host ""; Say $group DarkCyan }
+    $line = "  {0}  {1,-22}" -f $it[0], $it[2]
+    if ($i -eq $sel) { Write-Host "  $line" -NoNewline -BackgroundColor Gray -ForegroundColor Black } else { Write-Host "  $line" -NoNewline }
+    Write-Host ""
+  }
+  Write-Host ""
+  if ($s.locked -or $s.updated) { Say $next[1] Yellow }
+}
+
+function Show-Menu {
+  $Host.UI.RawUI.WindowTitle = "WOLED Banding Compensation"
+  $sel = -1
+  while ($true) {
+    $s = Get-State; $next = Get-Next $s
+    if ($sel -lt 0) { $sel = [int]$next[0] - 1 }
+    $run = $null
+    while ($null -eq $run) {
+      Show-Screen $s $sel $next
+      $k = Read-Key
+      switch ("$($k.Key)") {
+        "UpArrow"   { $sel = ($sel + $items.Count - 1) % $items.Count }
+        "DownArrow" { $sel = ($sel + 1) % $items.Count }
+        "Enter"     { $run = $sel }
+        "Escape"    { return }
+        default     { for ($i = 0; $i -lt $items.Count; $i++) { if ($items[$i][0] -eq "$($k.KeyChar)") { $run = $i; $sel = $i } } }
+      }
+    }
+    $action = $items[$run][3]
+    if ($action -eq "exit") { return }
+    Clear-Host; Write-Host ""; Say $items[$run][2].ToUpper() Cyan; Write-Host ""
+    try {
+      Invoke-Action $action | Out-Host
+      Write-Host ""
+      [void](Read-Key 6 "Any key to go back, auto return")
+      $sel = -1
+    } catch {
+      Write-Host ""; Say "[X] $_" Red; Say "Press any key to go back." DarkGray
+      [void](Read-Key)
+    }
+  }
+}
+
+[Diagnostics.Process]::EnterDebugMode()
+switch ($cmd) {
+  "menu"  { Show-Menu }
+  "watch" { Watch }
+  "tune"  { Tune }
+  "mask"  { Tune "generate.html" }
+  default { Invoke-Action $cmd }
+}
