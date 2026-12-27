@@ -321,11 +321,7 @@ function Invoke-Action($name) {
     "test"   { Test-Hook }
     "start"  { Start-Demura }
     "mask"   { Open-Page "mask"; Say "Mask generator opened in your browser." }
-    "tune"   {
-      if (-not (Test-Path $cfg)) { throw "Not installed yet: run the test first" }
-      Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" tune"
-      Say "Tuning screen opened in your browser."
-    }
+    "tune"   { Open-Page "tune"; Say "Tuning screen opened in your browser." }
     "stop"   { if (Test-Path $dest) { Stop-Demura }; "Stopped" }
     "autoon" { Assert-Tested; Install-App; Register-Autostart; "Autostart enabled" }
     "autooff" { if (Get-ScheduledTask $task -ErrorAction SilentlyContinue) { Unregister-ScheduledTask $task -Confirm:$false }; "Autostart disabled" }
@@ -403,10 +399,7 @@ function Test-Hook {
 }
 
 function Get-State {
-  $hash = (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash
-  @{ built = Test-Path "$here\build\dwm_demura.dll"
-     tested = @(Get-Content "$dest\trusted.txt","$dest\passed.txt" -ErrorAction SilentlyContinue) -contains $hash
-     loaded = [bool](Get-Loaded); watcher = Test-Watcher
+  @{ loaded = [bool](Get-Loaded); watcher = Test-Watcher
      auto = [bool](Get-ScheduledTask $task -ErrorAction SilentlyContinue)
      locked = Test-Path "$dest\lockout.txt"
      updated = (Test-Path "$dest\trusted.txt") -and -not (Test-Trusted) }
@@ -422,17 +415,17 @@ function Get-Next($s) {
 }
 
 $items = @(
-  @("1","SETUP","Build DLL","build","Compile the DLL (needed once)"),
-  @("2","SETUP","Colour test","test","Check that the correction reaches the screen"),
-  @("3","USE","Start","start","Turn the correction on"),
-  @("4","USE","Tune strength","tune","Open the tuning screen in your browser"),
-  @("5","USE","Stop","stop","Turn the correction off"),
-  @("6","SYSTEM","Enable autostart","autoon","Start automatically when you sign in"),
-  @("7","SYSTEM","Disable autostart","autooff","Do not start when you sign in"),
-  @("8","SYSTEM","Clear crash lockout","unlock","Allow loading again after a DWM crash"),
-  @("9","SYSTEM","Uninstall","uninstall","Remove everything that was installed"),
-  @("M","SYSTEM","New mask","mask","Make a mask from new photos"),
-  @("0","SYSTEM","Exit","exit","Close (a running correction stays on)"))
+  @("1","SETUP","Build DLL","build"),
+  @("2","SETUP","Colour test","test"),
+  @("3","USE","Start","start"),
+  @("4","USE","Tune strength","tune"),
+  @("5","USE","Stop","stop"),
+  @("6","SYSTEM","Enable autostart","autoon"),
+  @("7","SYSTEM","Disable autostart","autooff"),
+  @("8","SYSTEM","Clear crash lockout","unlock"),
+  @("9","SYSTEM","Uninstall","uninstall"),
+  @("M","SYSTEM","New mask","mask"),
+  @("0","SYSTEM","Exit","exit"))
 
 function Show-Screen($s, $sel, $next) {
   Clear-Host
