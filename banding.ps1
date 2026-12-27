@@ -49,6 +49,7 @@ function Add-Dll([switch]$untested) {
   $hash = (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash
   if (-not $untested -and @(Get-Content "$dest\trusted.txt" -ErrorAction SilentlyContinue) -notcontains $hash) {
     Write-Host "This dwmcore.dll has not been tested yet. Run the test first."; return }
+  if (-not $untested -and -not (Test-DllApproved)) { Write-Host "The installed DLL is not the one that passed the colour test."; return }
   $p = Get-Dwm
   if (Get-Loaded) { return }
   $h = [W]::OpenProcess(0x43A, $false, $p.Id)
@@ -73,18 +74,38 @@ function Remove-Dll {
   if (-not (Get-Loaded)) { Remove-Item "$dest\injected.txt" -ErrorAction SilentlyContinue }
 }
 
+function Test-DllApproved {
+  $ok = Get-Content "$app\dll.sha256" -ErrorAction SilentlyContinue
+  [bool]$ok -and (Test-Path $dll) -and (Get-FileHash $dll).Hash -eq $ok
+}
+
+# C:\Windows\Temp is voor iedereen beschrijfbaar: een vooraf aangemaakte map eerst volledig overnemen
+function Protect-Dest {
+  if ((Test-Path $dest) -and ((Get-Item $dest -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "$dest is a link. Delete it and try again." }
+  New-Item -ItemType Directory -Force $dest | Out-Null
+  icacls $dest /setowner "*S-1-5-32-544" /T /C /L | Out-Null
+  icacls $dest /reset /T /C /L | Out-Null
+  $user = (Get-CimInstance Win32_ComputerSystem).UserName
+  if (-not $user) { $user = $env:USERNAME }
+  icacls $dest /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-90-0:(OI)(CI)RX" "${user}:(OI)(CI)RX" | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "Could not secure $dest" }
+  if (Get-ChildItem $dest -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) { throw "$dest contains links. Delete it and try again." }
+  $user
+}
+
 function Install-Files {
   if (-not (Test-Path "$here\build\dwm_demura.dll")) { throw "Build the DLL first" }
   if ((Test-Path $dest) -and (Get-Loaded)) { throw "The DLL is still loaded, choose Stop first" }
-  New-Item -ItemType Directory -Force $dest | Out-Null
+  $user = Protect-Dest
+  Remove-Item $dll,"$dest\dwm_demura.log","$dest\trusted.txt","$dest\passed.txt" -Force -ErrorAction SilentlyContinue
   Copy-Item "$here\build\dwm_demura.dll","$here\demura\mask.f32" $dest -Force
   if (-not (Test-Path $cfg)) { Copy-Item "$here\demura\config.txt" $cfg }
   $log = "$dest\dwm_demura.log"
   if (-not (Test-Path $log)) { New-Item $log | Out-Null }
-  Set-Content "$env:SystemRoot\Temp\dwm_lut_log_path.txt" $log -Encoding ascii
-  icacls $dest /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-90-0:(OI)(CI)RX" "${env:USERNAME}:(OI)(CI)RX" | Out-Null
-  icacls "$dest\*" /reset | Out-Null
-  icacls $cfg /grant "${env:USERNAME}:M" | Out-Null
+  $logPath = "$env:SystemRoot\Temp\dwm_lut_log_path.txt"
+  Remove-Item $logPath -Force -ErrorAction SilentlyContinue   # nooit een bestaand bestand van een ander hergebruiken
+  Set-Content $logPath $log -Encoding ascii
+  icacls $cfg /grant "${user}:M" | Out-Null
   icacls $log /grant "*S-1-5-90-0:M" | Out-Null
   icacls "$env:SystemRoot\Temp\dwm_lut_log_path.txt" /grant "*S-1-5-90-0:R" | Out-Null
 }
@@ -247,7 +268,9 @@ function Test-Trusted {
 }
 
 function Assert-Tested {
-  if (-not (Test-Path $dll) -or -not (Test-Trusted)) { throw "Run the colour test first (also needed after a Windows update)" }
+  if (-not (Test-DllApproved) -or -not (Test-Trusted)) { throw "Run the colour test first (also needed after a Windows update)" }
+  $built = "$here\build\dwm_demura.dll"
+  if ((Test-Path $built) -and (Get-FileHash $built).Hash -ne (Get-FileHash $dll).Hash) { throw "The DLL was rebuilt. Run the colour test again." }
 }
 
 # Vaste kopie van het script, zodat de map met de download verplaatst of weggegooid mag worden
@@ -354,6 +377,8 @@ function Test-Hook {
     $ok = $k -and "$($k.Key)" -eq "Y"
   } finally { Set-Key "debug_swap_red_blue" 0; Remove-Dll }
   if (-not $ok) { throw "Test not passed. Do not start; check $dest\dwm_demura.log" }
+  New-Item -ItemType Directory -Force $app | Out-Null
+  (Get-FileHash $dll).Hash | Set-Content "$app\dll.sha256"
   Set-Content "$dest\passed.txt" (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash
   Say "[OK] Test passed." Green
   Say "Start the correction now? [Y/N]" Yellow
