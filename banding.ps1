@@ -233,7 +233,7 @@ function Tune($page = "") {
         }
         $body = Get-Cfg
       } elseif ($rq.Url.AbsolutePath -in "/", "/tune.html", "/generate.html", "/banding_test.html") {
-        $type = "text/html; charset=utf-8"; $body = [IO.File]::ReadAllText("$here\" + $(if ($rq.Url.AbsolutePath -eq "/") { "tune.html" } else { $rq.Url.AbsolutePath.TrimStart("/") }))
+        $type = "text/html; charset=utf-8"; $body = [IO.File]::ReadAllText("$here/" + $(if ($rq.Url.AbsolutePath -eq "/") { "tune.html" } else { $rq.Url.AbsolutePath.TrimStart("/") }))
       } else { $rs.StatusCode = 404 }
     } catch { $rs.StatusCode = 400; Write-Host $_ }
     if ($bin) { $b = $bin } else { $b = [Text.Encoding]::UTF8.GetBytes($body) }
