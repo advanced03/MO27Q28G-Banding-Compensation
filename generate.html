@@ -104,5 +104,7 @@ $('done').onclick=async()=>{await post('/api/config',JSON.stringify({enabled:tru
 const setMode=()=>{const on=$('refine').checked;$('refinehelp').hidden=!on;post('/api/config',JSON.stringify({enabled:on}));
  $('install').hidden=true;$('preview').hidden=true;$('pick').hidden=true;$('files').value='';say('');};
 $('refine').onchange=setMode;setMode();
+// tabblad gesloten zonder Finish: correctie weer aanzetten
+addEventListener('pagehide',()=>fetch('/api/config',{method:'POST',keepalive:true,body:JSON.stringify({enabled:true})}));
 setInterval(()=>fetch('/api/config').catch(()=>{}),30000);
 </script></body></html>

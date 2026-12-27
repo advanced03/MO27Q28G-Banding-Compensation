@@ -45,7 +45,7 @@ function Invoke-Remote([IntPtr]$h, [string]$fn, [IntPtr]$arg) {
 }
 
 function Add-Dll([switch]$untested) {
-  if (Test-Path "$dest\lockout.txt") { Write-Host "Blocked after a DWM crash (use "Clear crash lockout")."; return }
+  if (Test-Path "$dest\lockout.txt") { Write-Host "Blocked after a DWM crash (use Clear crash lockout)."; return }
   $hash = (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash
   if (-not $untested -and @(Get-Content "$dest\trusted.txt" -ErrorAction SilentlyContinue) -notcontains $hash) {
     Write-Host "This dwmcore.dll has not been tested yet. Run the test first."; return }
@@ -98,7 +98,12 @@ function Install-Files {
   if ((Test-Path $dest) -and (Get-Loaded)) { throw "The DLL is still loaded, choose Stop first" }
   $user = Protect-Dest
   Remove-Item $dll,"$dest\dwm_demura.log","$dest\trusted.txt","$dest\passed.txt" -Force -ErrorAction SilentlyContinue
-  Copy-Item "$here\build\dwm_demura.dll","$here\demura\mask.f32" $dest -Force
+  Copy-Item "$here\build\dwm_demura.dll" $dest -Force
+  # een geinstalleerd masker blijft staan; anders eigen masker uit de map, anders het meegeleverde
+  if (-not (Test-Path "$dest\mask.f32")) {
+    $m = if (Test-Path "$here\demura\mask.user.f32") { "mask.user.f32" } else { "mask.f32" }
+    Copy-Item "$here\demura\$m" "$dest\mask.f32"
+  }
   if (-not (Test-Path $cfg)) { Copy-Item "$here\demura\config.txt" $cfg }
   $log = "$dest\dwm_demura.log"
   if (-not (Test-Path $log)) { New-Item $log | Out-Null }
@@ -113,6 +118,13 @@ function Install-Files {
 function Set-Key($key, $val) {
   $t = @(Get-Content $cfg) | ForEach-Object { if ($_ -match "^$key=") { "$key=$val" } else { $_ } }
   Set-Content $cfg $t -Encoding ascii
+}
+
+# Geeft "lock" bij de derde DWM-herstart binnen 10 minuten, anders "retry"
+function Register-Crash($file, [datetime]$now = (Get-Date)) {
+  Add-Content $file $now.ToString("s")
+  $recent = @(Get-Content $file | Where-Object { [datetime]$_ -gt $now.AddMinutes(-10) })
+  if ($recent.Count -ge 3) { "lock" } else { "retry" }
 }
 
 function Watch {
@@ -137,24 +149,27 @@ function Watch {
     $wasDown = $down
     if ($tick-- -gt 0) { continue }
     $tick = 20
-    if (Test-Path "$dest\stop.flag") { Remove-Dll; Remove-Item "$dest\stop.flag"; return }
-    $inj = Get-Content "$dest\injected.txt" -ErrorAction SilentlyContinue
-    if ($inj) {
-      $id, $boot = $inj.Split("|")
-      if ($boot -ne (Get-Boot)) { Remove-Item "$dest\injected.txt" }
-      elseif ([int]$id -ne (Get-Dwm).Id) {
-        # eerste herstart binnen een uur: na 1 minuut opnieuw; tweede: blokkeren
-        Add-Content "$dest\crashes.txt" (Get-Date).ToString("s")
-        $recent = @(Get-Content "$dest\crashes.txt" | Where-Object { [datetime]$_ -gt (Get-Date).AddHours(-1) })
-        if ($recent.Count -ge 2) { Set-Content "$dest\lockout.txt" (Get-Date) } else { $retryAt = (Get-Date).AddSeconds(60) }
-        Remove-Item "$dest\injected.txt" }
+    try {
+      if (Test-Path "$dest\stop.flag") { Remove-Dll; Remove-Item "$dest\stop.flag"; return }
+      $inj = Get-Content "$dest\injected.txt" -ErrorAction SilentlyContinue
+      if ($inj) {
+        $id, $boot = $inj.Split("|")
+        if ($boot -ne (Get-Boot)) { Remove-Item "$dest\injected.txt" }
+        elseif ((Get-Dwm) -and [int]$id -ne (Get-Dwm).Id) {
+          if ((Register-Crash "$dest\crashes.txt") -eq "lock") { Set-Content "$dest\lockout.txt" (Get-Date) }
+          else { $retryAt = (Get-Date).AddSeconds(60) }
+          Remove-Item "$dest\injected.txt" }
+      }
+      if (Get-Process $antiCheat -ErrorAction SilentlyContinue) { $acSeen = Get-Date }
+      if ($off -or ((Get-Date) - $acSeen).TotalSeconds -lt 15) { Remove-Dll } elseif ((Get-Date) -ge $retryAt) { Add-Dll }
+      if (Get-Loaded) {
+        $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+        [void][W]::SetWindowPos($hw, [IntPtr](-1), $b.Right - 1, $b.Bottom - 1, 1, 1, 0x50)
+      } else { [void][W]::ShowWindow($hw, 0) }
+    } catch {
+      Add-Content "$dest\watcher.log" "$((Get-Date).ToString('s')) $_"
+      Start-Sleep -Seconds 2
     }
-    if (Get-Process $antiCheat -ErrorAction SilentlyContinue) { $acSeen = Get-Date }
-    if ($off -or ((Get-Date) - $acSeen).TotalSeconds -lt 15) { Remove-Dll } elseif ((Get-Date) -ge $retryAt) { Add-Dll }
-    if (Get-Loaded) {
-      $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-      [void][W]::SetWindowPos($hw, [IntPtr](-1), $b.Right - 1, $b.Bottom - 1, 1, 1, 0x50)
-    } else { [void][W]::ShowWindow($hw, 0) }
   }
 }
 
@@ -204,7 +219,7 @@ function Tune($page = "") {
           Copy-Item "$dest\mask.prev" "$dest\mask.new" -Force
         }
         Move-Item "$dest\mask.new" "$dest\mask.f32" -Force
-        Copy-Item "$dest\mask.f32" "$here\demura\mask.f32" -Force   # anders zet de kleurentest het oude masker terug
+        Copy-Item "$dest\mask.f32" "$here\demura\mask.user.f32" -Force   # persoonlijke kopie, niet in Git
       } elseif ($rq.Url.AbsolutePath -eq "/api/config") {
         if ($rq.HttpMethod -eq "POST") {
           if ($rq.Headers["Origin"] -ne "http://localhost:8766") { throw "unexpected origin" }
@@ -290,6 +305,7 @@ function Start-Demura {
   Assert-Tested
   if (Test-Path "$dest\lockout.txt") { throw "Locked out after a DWM crash. Check the log, then clear the lockout." }
   Stop-Demura   # een draaiende (oudere) watcher eerst vervangen
+  Set-Key "debug_swap_red_blue" 0   # na een afgebroken kleurentest
   (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash | Set-Content "$dest\trusted.txt"
   Install-App
   if (Get-ScheduledTask $task -ErrorAction SilentlyContinue) { Register-Autostart }
