@@ -5,7 +5,7 @@
 <title>Demura Tuning</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; }
-  #hud { position: fixed; left: 24px; bottom: 24px; width: 480px; padding: 22px 24px; border-radius: 10px;
+  #hud { position: fixed; left: 24px; bottom: 24px; width: 480px; padding: 22px 24px; box-sizing: border-box; max-height: calc(100vh - 48px); max-width: calc(100vw - 48px); overflow: auto; border-radius: 10px;
     font: 14px/1.6 "Segoe UI", sans-serif; color: #999; background: rgba(0,0,0,.85); border: 1px solid #333; }
   #hud.hidden { display: none; }
   button { font: inherit; color: #bbb; background: #161616; border: 1px solid #3a3a3a; border-radius: 6px; padding: 8px 14px; cursor: pointer; }
@@ -13,20 +13,26 @@
   button.sel { color: #000; background: #8ab; border-color: #8ab; }
   .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 10px 0 20px; }
   input[type=range] { flex: 1; accent-color: #8ab; }
-  small { color: #666; display: block; }
+  small { color: #999; display: block; }
+  button, input[type=number] { border-color: #707070 !important; }
+  button.sel { border-color: #8ab !important; }
+  button.primary { color: #fff; border: 2px solid #ddd !important; }
+  #hint { position: fixed; left: 12px; bottom: 8px; font: 12px "Segoe UI", sans-serif; color: #777; display: none; }
+  #hud.hidden ~ #hint { display: block; }
 </style>
 </head>
 <body>
 <div id="hud">
   <div>Grey level</div><div class="row" id="levels"></div>
   <div>Strength</div>
-  <div class="row"><button id="minus">-</button><input type="range" id="slider" min="-1" max="2" step="0.01"><button id="plus">+</button><input type="number" id="val" min="-1" max="2" step="0.01"></div>
-  <div class="row"><button id="toggle"></button><button id="resetOne">Reset level</button><button id="resetAll">Reset all</button><button id="hide">Hide (H)</button><button id="finish" class="sel">Finish</button></div>
-  <div class="row">SDR white <button id="wdown">-</button><input type="number" id="white" min="80" max="1000" step="1"><button id="wup">+</button> nit</div>
-  <div class="row">HDR "SDR content brightness" <input type="number" id="bright" min="0" max="100" step="1"></div>
-  <div id="status"></div>
-  <small>Don't use fullscreen.</small>
+  <div class="row"><button id="minus" aria-label="Weaker">-</button><input type="range" id="slider" min="0" max="0.5" step="0.01" aria-label="Strength"><button id="plus" aria-label="Stronger">+</button><input type="number" id="val" aria-label="Strength value" min="-1" max="2" step="0.01"></div>
+  <div class="row"><button id="toggle"></button><button id="resetOne">Reset level</button><button id="resetAll">Reset all</button><button id="hide">Hide (H)</button><button id="finish" class="primary">Finish</button></div>
+  <div class="row">SDR white <button id="wdown" aria-label="Lower SDR white">-</button><input type="number" id="white" aria-label="SDR white in nit" min="80" max="1000" step="1"><button id="wup" aria-label="Raise SDR white">+</button> nit</div>
+  <div class="row">HDR "SDR content brightness" <input type="number" id="bright" aria-label="SDR content brightness" placeholder="-" min="0" max="100" step="1"></div>
+  <div id="status" aria-live="polite"></div>
+  <small>Hold Space to compare. Don't use fullscreen.</small>
 </div>
+<div id="hint">H: show panel</div>
 <script>
 // Each tunable level is an 8-bit grey (SDR content). Its real luminance is
 // sdrWhite * sRGB-decode(code), which is how Windows HDR maps SDR content.
@@ -34,6 +40,7 @@ const CODES = [4, 8, 12, 18, 28, 40, 56];
 const FADE_NITS_MIN = 10;   // an extra fixed knot with strength 0 above the last level
 const STEP = 0.05;
 
+const tuned = new Set();
 let cfg = null, cur = 2, strengths = [], status = 'loading…', saveTimer = null;
 
 const srgbDecode = v => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
@@ -104,7 +111,7 @@ function render() {
   document.body.style.background = `rgb(${code},${code},${code})`;
   $('levels').replaceChildren(...CODES.map((c, i) => {
     const b = document.createElement('button');
-    b.textContent = nitsOf(c).toFixed(2) + ' nit';
+    b.textContent = nitsOf(c).toFixed(2) + ' nit' + (tuned.has(i) ? ' \u2713' : '');
     if (i === cur) b.className = 'sel';
     b.onclick = () => { cur = i; render(); };
     return b;
@@ -116,10 +123,12 @@ function render() {
   if (document.activeElement !== $('white')) $('white').value = cfg.sdr_white_nits;
   const sl = (cfg.sdr_white_nits - 80) / 4;
   if (document.activeElement !== $('bright')) $('bright').value = sl <= 100 ? Math.round(sl * 10) / 10 : '';
+  if (cfg.sdr_white_nits === 80 && document.activeElement !== $('bright')) $('bright').value = '';
   $('status').textContent = status;
 }
 
 function setStrength(v) {
+  tuned.add(cur);
   strengths[cur] = Math.round(Math.min(2, Math.max(-1, v)) * 100) / 100;
   save({ curve: curveFromLevels() });
 }
@@ -181,6 +190,19 @@ addEventListener('keydown', e => {
   e.preventDefault();
   render();
 });
+// spatie vasthouden: tijdelijk zonder correctie
+let held = false;
+const send = enabled => fetch('/api/config', { method: 'POST', keepalive: true, body: JSON.stringify({ enabled }) })
+  .then(repaintAfterReload).catch(() => {});
+function release() { if (held) { held = false; send(true); } }
+addEventListener('keydown', e => {
+  if (e.code !== 'Space' || finished || !cfg || e.target.type === 'number') return;
+  e.preventDefault();
+  if (!e.repeat && cfg.enabled) { held = true; send(false); }
+});
+addEventListener('keyup', e => { if (e.code === 'Space') { e.preventDefault(); release(); } });
+addEventListener('blur', release);
+addEventListener('pagehide', release);
 addEventListener('click', e => { if (e.target === document.body) $('hud').classList.remove('hidden'); });
 
 load().catch(err => { $('status').textContent = 'Cannot reach the tuning server: ' + err; });

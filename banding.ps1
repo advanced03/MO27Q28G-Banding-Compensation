@@ -336,7 +336,7 @@ function Read-Key([int]$seconds = 0, [string]$label = "") {
   while ($seconds -eq 0 -or (Get-Date) -lt $end) {
     if ([Console]::KeyAvailable) { if ($label) { Write-Host "" }; return [Console]::ReadKey($true) }
     $left = [int][Math]::Ceiling(($end - (Get-Date)).TotalSeconds)
-    if ($label -and $seconds -and $left -ne $shown) { Write-Host ("`r   $label in {0}s  " -f $left) -NoNewline -ForegroundColor DarkGray; $shown = $left }
+    if ($label -and $seconds -and $left -ne $shown) { Write-Host ("`r   $label in {0}s  " -f $left) -NoNewline -ForegroundColor Gray; $shown = $left }
     Start-Sleep -Milliseconds 50
   }
   if ($label) { Write-Host "" }
@@ -384,7 +384,7 @@ function Test-Hook {
     if (-not (Get-Loaded)) { throw "The DLL is not loaded, see $dest\dwm_demura.log" }
     Start-Sleep -Milliseconds 800
     Show-Swatches
-    Say "Did the blocks swap colours? [Y/N]" Yellow
+    Say "Did the blocks swap colours? [Y/N]  (not sure = N)" Yellow
     do { $k = Read-Key 30 "No answer counts as 'no'" } while ($k -and "$($k.Key)" -notin "Y","N")
     $ok = $k -and "$($k.Key)" -eq "Y"
   } finally { Set-Key "debug_swap_red_blue" 0; Remove-Dll }
@@ -406,36 +406,36 @@ function Get-State {
 }
 
 function Get-Next($s) {
-  if ($s.updated) { return "2", "Windows was updated. Run the colour test again." }
-  if ($s.locked) { return "8", "DWM crashed earlier. Check the log, then clear the lockout." }
-  if ($s.watcher) { return "4", "Running. Tune the strength until the stripes fade." }
-  if ($s.tested) { return "3", "Ready. Start the correction." }
-  if ($s.built) { return "2", "DLL is built. Run the colour test." }
-  return "1", "First time here: build the DLL."
+  # welke regel bij openen geselecteerd is, en een eventuele waarschuwing
+  if ($s.updated) { return "test", "Windows was updated. Run the colour test again." }
+  if ($s.locked) { return "unlock", "DWM crashed earlier. Check the log, then clear the lockout." }
+  if ($s.watcher) { return "tune", "" }
+  if (Test-Path $dll) { return "start", "" }
+  return "build", ""
 }
 
 $items = @(
   @("1","SETUP","Build DLL","build"),
   @("2","SETUP","Colour test","test"),
   @("3","USE","Start","start"),
+  @("M","USE","New mask","mask"),
   @("4","USE","Tune strength","tune"),
   @("5","USE","Stop","stop"),
   @("6","SYSTEM","Enable autostart","autoon"),
   @("7","SYSTEM","Disable autostart","autooff"),
   @("8","SYSTEM","Clear crash lockout","unlock"),
   @("9","SYSTEM","Uninstall","uninstall"),
-  @("M","SYSTEM","New mask","mask"),
   @("0","SYSTEM","Exit","exit"))
 
 function Show-Screen($s, $sel, $next) {
   Clear-Host
   Write-Host ""
-  Write-Host "   WOLED BANDING COMPENSATION   " -BackgroundColor DarkCyan -ForegroundColor White -NoNewline
-  Write-Host "  MO27Q28G" -ForegroundColor DarkGray
+  Write-Host "   WOLED BANDING COMPENSATION   " -BackgroundColor DarkCyan -ForegroundColor Black -NoNewline
+  Write-Host "  MO27Q28G" -ForegroundColor Gray
   Write-Host ""
   foreach ($p in @(@("Correction",$s.loaded,"ON","off"), @("Autostart",$s.auto,"enabled","disabled"))) {
-    Write-Host ("   {0,-12}" -f $p[0]) -NoNewline -ForegroundColor DarkGray
-    if ($p[1]) { Write-Host "* $($p[2])" -ForegroundColor Green } else { Write-Host "- $($p[3])" -ForegroundColor DarkGray }
+    Write-Host ("   {0,-12}" -f $p[0]) -NoNewline -ForegroundColor Gray
+    if ($p[1]) { Write-Host "* $($p[2])" -ForegroundColor Green } else { Write-Host "- $($p[3])" -ForegroundColor Gray }
   }
   if ($s.locked) { Say "! Locked out after a DWM crash" Red }
   $group = ""
@@ -455,7 +455,7 @@ function Show-Menu {
   $sel = -1
   while ($true) {
     $s = Get-State; $next = Get-Next $s
-    if ($sel -lt 0) { $sel = [int]$next[0] - 1 }
+    if ($sel -lt 0) { for ($i = 0; $i -lt $items.Count; $i++) { if ($items[$i][3] -eq $next[0]) { $sel = $i } } }
     $run = $null
     while ($null -eq $run) {
       Show-Screen $s $sel $next
@@ -474,10 +474,10 @@ function Show-Menu {
     try {
       Invoke-Action $action | Out-Host
       Write-Host ""
-      [void](Read-Key 6 "Any key to go back, auto return")
+      [void](Read-Key 15 "Any key to go back, auto return")
       $sel = -1
     } catch {
-      Write-Host ""; Say "[X] $_" Red; Say "Press any key to go back." DarkGray
+      Write-Host ""; Say "[X] $_" Red; Say "Press any key to go back." Gray
       [void](Read-Key)
     }
   }
