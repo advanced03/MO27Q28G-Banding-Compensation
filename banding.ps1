@@ -449,6 +449,7 @@ function Show-Menu {
   }
 }
 
+if ($MyInvocation.InvocationName -eq ".") { return }   # tests laden alleen de functies
 [Diagnostics.Process]::EnterDebugMode()
 switch ($cmd) {
   "menu"  { Show-Menu }
