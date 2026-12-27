@@ -109,10 +109,9 @@ function Install-Files {
   $user = Protect-Dest
   Remove-Item $dll,"$dest\dwm_demura.log","$dest\trusted.txt","$dest\passed.txt" -Force -ErrorAction SilentlyContinue
   Copy-Item "$here\build\dwm_demura.dll" $dest -Force
-  # een geinstalleerd masker blijft staan; anders eigen masker uit de map, anders het meegeleverde
+  # een geinstalleerd masker blijft staan; anders het eigen masker uit de map
   if (-not (Test-Path "$dest\mask.f32")) {
-    $m = if (Test-Path "$here\demura\mask.user.f32") { "mask.user.f32" } else { "mask.f32" }
-    if (Test-Path "$here\demura\$m") { Copy-Item "$here\demura\$m" "$dest\mask.f32" }
+    if (Test-Path "$here\demura\mask.user.f32") { Copy-Item "$here\demura\mask.user.f32" "$dest\mask.f32" }
     else { [IO.File]::WriteAllBytes("$dest\mask.f32", (New-Object byte[] (2560 * 1440 * 4))) }   # neutraal masker
   }
   if (-not (Test-Path $cfg)) { Copy-Item "$here\demura\config.txt" $cfg }

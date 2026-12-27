@@ -7,12 +7,21 @@
 // IsCandidateDirectFlipCompatible hook is disabled (its signature is a generic prologue).
 // Licensed under the GNU General Public License v3.0, see LICENSE.
 // dllmain.cpp : Defines the entry point for the DLL application.
-#include "pch.h"
+#define WIN32_LEAN_AND_MEAN             // Exclude rarely-used stuff from Windows headers
+// Windows Header Files
+#include <windows.h>
+#include <MinHook.h>
+#include <d3d11.h>
+#include <d3dcompiler.h>
+#include <dxgi.h>
+#include <psapi.h>
+#include <cstdio>
+#include <intrin.h>
+#include "noise.h"
 
 #include <io.h>
 #include <string>
 #include <sstream>
-#include <iostream>
 #include <iomanip>
 #pragma comment (lib, "d3d11.lib") // Maybe un-useful
 #pragma comment (lib, "d3dcompiler.lib")
@@ -24,73 +33,15 @@
 #pragma intrinsic(_ReturnAddress)
 
 #define DITHER_GAMMA 2.2
-#define LUT_FOLDER "%SYSTEMROOT%\\Temp\\luts"
 
 #define RELEASE_IF_NOT_NULL(x) { if (x != NULL) { x->Release(); } }
 #define _STRINGIFY(x) #x
 #define STRINGIFY(x) _STRINGIFY(x)
-#define RESIZE(x, y) realloc(x, (y) * sizeof(*x));
 #define LOG_FILE_PATH R"(%SYSTEMROOT%\Temp\demura\dwm_demura.log)"
 #define MAX_LOG_FILE_SIZE 20 * 1024 * 1024
-#ifdef _DEBUG
-#define DEBUG_MODE true
-#else
-#define DEBUG_MODE false
-#endif
-
-#if DEBUG_MODE == true
 #define __LOG_ONLY_ONCE(x, y) if (static bool first_log_##y = true) { log_to_file(x); first_log_##y = false; }
 #define _LOG_ONLY_ONCE(x, y) __LOG_ONLY_ONCE(x, y)
 #define LOG_ONLY_ONCE(x) _LOG_ONLY_ONCE(x, __COUNTER__)
-#define MESSAGE_BOX_DBG(x, y) MessageBoxA(NULL, x, "DEBUG HOOK DWM", y);
-
-#define EXECUTE_WITH_LOG(winapi_func_hr) \
-	do { \
-		HRESULT hr = (winapi_func_hr); \
-		if (FAILED(hr)) \
-		{ \
-			std::stringstream ss; \
-			ss << "ERROR AT LINE: " << __LINE__ << " HR: " << hr << " - DETAILS: "; \
-			LPSTR error_message = nullptr; \
-			FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, \
-				NULL, hr, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), (LPSTR)&error_message, 0, NULL); \
-			ss << error_message; \
-			log_to_file(ss.str().c_str()); \
-			LocalFree(error_message); \
-			throw std::exception(ss.str().c_str()); \
-		} \
-	} while (false);
-
-#define EXECUTE_D3DCOMPILE_WITH_LOG(winapi_func_hr, error_interface) \
-	do { \
-		HRESULT hr = (winapi_func_hr); \
-		if (FAILED(hr)) \
-		{ \
-			std::stringstream ss; \
-			ss << "ERROR AT LINE: " << __LINE__ << " HR: " << hr << " - DETAILS: "; \
-			LPSTR error_message = nullptr; \
-			FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, \
-				NULL, hr, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), (LPSTR)&error_message, 0, NULL); \
-			ss << error_message << " - DX COMPILE ERROR: " << (char*)error_interface->GetBufferPointer(); \
-			error_interface->Release(); \
-			log_to_file(ss.str().c_str()); \
-			LocalFree(error_message); \
-			throw std::exception(ss.str().c_str()); \
-		} \
-	} while (false);
-
-#define LOG_ADDRESS(prefix_message, address) \
-	{ \
-		std::stringstream ss; \
-		ss << prefix_message << " 0x" << std::setw(sizeof(address) * 2) << std::setfill('0') << std::hex << (UINT_PTR)address; \
-		log_to_file(ss.str().c_str()); \
-	}
-
-#else
-#define __LOG_ONLY_ONCE(x, y) if (static bool first_log_##y = true) { log_to_file(x); first_log_##y = false; }
-#define _LOG_ONLY_ONCE(x, y) __LOG_ONLY_ONCE(x, y)
-#define LOG_ONLY_ONCE(x) _LOG_ONLY_ONCE(x, __COUNTER__)
-#define MESSAGE_BOX_DBG(x, y) // NOP, not in debug mode
 #define EXECUTE_WITH_LOG(winapi_func_hr) winapi_func_hr;
 #define EXECUTE_D3DCOMPILE_WITH_LOG(winapi_func_hr, error_interface) winapi_func_hr;
 #define LOG_ADDRESS(prefix_message, address) \
@@ -99,7 +50,6 @@
 		ss << prefix_message << " 0x" << std::setw(sizeof(address) * 2) << std::setfill('0') << std::hex << (UINT_PTR)address; \
 		log_to_file(ss.str().c_str()); \
 	}
-#endif
 
 
 void log_to_file(const char* log_buf)
@@ -128,28 +78,6 @@ void log_to_file(const char* log_buf)
 	fclose(pFile);
 }
 
-void print_error(const char* prefix_message)
-{
-	DWORD errorCode = GetLastError();
-	LPSTR errorMessage = nullptr;
-	FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-	               nullptr, errorCode, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), (LPSTR)&errorMessage, 0, nullptr);
-
-	char message_buf[100];
-	sprintf(message_buf, "%s: %s - error code: %u", prefix_message, errorMessage, errorCode);
-	log_to_file(message_buf);
-	return;
-}
-
-
-unsigned int lut_index(const unsigned int b, const unsigned int g, const unsigned int r, const unsigned int c,
-                       const unsigned int lut_size)
-{
-	return lut_size * lut_size * 4 * b + lut_size * 4 * g + 4 * r + c;
-}
-
-#define LUT_ACCESS_INDEX(lut, b, g, r, c, lut_size) (*((float*)(lut) + lut_index(b, g, r, c, lut_size)))
-
 // Find relative address utility function
 void* get_relative_address(void* instruction_address, int offset, int instruction_size)
 {
@@ -172,8 +100,6 @@ const unsigned char COverlayContext_IsCandidateDirectFlipCompatbile_bytes[] = {
 const unsigned char COverlayContext_OverlaysEnabled_bytes[] = {
 	0x75, 0x04, 0x32, 0xc0, 0xc3, 0xcc, 0x83, 0x79, 0x30, 0x01, 0x0f, 0x97, 0xc0, 0xc3
 };
-
-const int COverlayContext_DeviceClipBox_offset = -0x120;
 
 const int IOverlaySwapChain_HardwareProtected_offset = -0xbc;
 
@@ -208,8 +134,6 @@ const unsigned char COverlayContext_OverlaysEnabled_bytes_w11[] = {
 	0x83, 0x3D, '?', '?', '?', '?', '?', 0x75, 0x04
 };
 
-int COverlayContext_DeviceClipBox_offset_w11 = 0x466C;
-
 const int IOverlaySwapChain_HardwareProtected_offset_w11 = -0x144;
 
 
@@ -231,8 +155,6 @@ const unsigned char COverlayContext_IsCandidateDirectFlipCompatbile_bytes_w11_24
 const unsigned char COverlayContext_OverlaysEnabled_bytes_relative_w11_24h2[] = {
 	0xE8, '?', '?', '?', '?', 0x84, 0xC0, 0xB8, 0x04, 0x00, 0x00, 0x00
 };
-
-int COverlayContext_DeviceClipBox_offset_w11_24h2 = 0x53E8;
 
 const int IOverlaySwapChain_HardwareProtected_offset_w11_24h2 = 0x64;
 
@@ -272,14 +194,7 @@ const unsigned char COverlayContext_OverlaysEnabled_bytes_w11_25h2[] = {
 	0x83, 0x3D, '?', '?', '?', '?', 0x05, 0x74, 0x09, 0x83, 0x79, 0x28, 0x01, 0x0F, 0x97, 0xC0, 0xC3
 };
 
-// On 25H2: position stored as ints (not floats) at realObj+0xDC (left) and realObj+0xE0 (top)
-int COverlayContext_DeviceClipBox_offset_w11_25h2 = 0x7698;
-
 const int IOverlaySwapChain_HardwareProtected_offset_w11_25h2 = 0x4C;
-
-// In 25H2, swap chain is obtained via vtable call at index 33 (offset 0x108)
-const int IOverlaySwapChain_GetSwapChain_vtable_offset_w11_25h2 = 0x108;
-
 
 bool isWindows11 = false;
 bool isWindows11_24h2 = false;
@@ -429,16 +344,6 @@ ID3D11ShaderResourceView* noiseTextureView;
 
 ID3D11Buffer* constantBuffer;
 
-struct lutData
-{
-	int left;
-	int top;
-	int size;
-	bool isHdr;
-	ID3D11ShaderResourceView* textureView;
-	float* rawLut;
-};
-
 void DrawRectangle(struct tagRECT* rect, int index)
 {
 	float width = backBufferDesc.Width;
@@ -476,172 +381,6 @@ void DrawRectangle(struct tagRECT* rect, int index)
 	deviceContext->IASetVertexBuffers(0, 1, &vertexBuffer, &stride, &offset);
 
 	deviceContext->Draw(numVerts, 0);
-}
-
-int numLuts;
-
-lutData* luts;
-
-int numLutTargets;
-void** lutTargets;
-
-// 25H2: Track which COverlayContext was initially HDR (main monitor)
-// When a game disables HDR, this context switches to SDR but we still want to apply the LUT to it
-static void* g_primaryHdrContext = NULL;
-
-bool IsLUTActive(void* target)
-{
-	for (int i = 0; i < numLutTargets; i++)
-	{
-		if (lutTargets[i] == target)
-		{
-			return true;
-		}
-	}
-	return false;
-}
-
-void SetLUTActive(void* target)
-{
-	if (!IsLUTActive(target))
-	{
-		lutTargets = (void**)RESIZE(lutTargets, numLutTargets + 1)
-		lutTargets[numLutTargets++] = target;
-	}
-}
-
-void UnsetLUTActive(void* target)
-{
-	for (int i = 0; i < numLutTargets; i++)
-	{
-		if (lutTargets[i] == target)
-		{
-			lutTargets[i] = lutTargets[--numLutTargets];
-			lutTargets = (void**)RESIZE(lutTargets, numLutTargets)
-			return;
-		}
-	}
-}
-
-lutData* GetLUTDataFromCOverlayContext(void* context, bool hdr)
-{
-	int left, top;
-
-	if (isWindows11_25h2)
-	{
-		void* realObj = *(void**)context;
-		float* rect = (float*)((unsigned char*)realObj + 0x7698);
-		// On current 25H2 builds rect[0]/rect[1] are the composed surface size.
-		// The monitor position is stored in rect[2]/rect[3], matching the 24H2
-		// object layout.
-		left = (int)rect[2];
-		top = (int)rect[3];
-
-		char message_buf[256];
-		sprintf(message_buf, "25H2 LUT lookup: context=0x%p realObj=0x%p rect={%.1f,%.1f,%.1f,%.1f} left=%d top=%d hdr=%d",
-			context, realObj, rect[0], rect[1], rect[2], rect[3], left, top, hdr);
-		LOG_ONLY_ONCE(message_buf)
-	}
-	else if (isWindows11_24h2)
-	{
-		float* rect = (float*)((unsigned char*)*(void**)context + COverlayContext_DeviceClipBox_offset_w11_24h2);
-		left = (int)rect[2];
-		top = (int)rect[3];
-		char message_buf[100];
-		sprintf(message_buf, "Left: %d, Top: %d", left, top);
-		LOG_ONLY_ONCE(message_buf)
-
-		// Put rect address in message
-		sprintf(message_buf, "Rect address: 0x%p", rect);
-		LOG_ONLY_ONCE(message_buf)
-	}
-	else if (isWindows11)
-	{
-		float* rect = (float*)((unsigned char*)*(void**)context + COverlayContext_DeviceClipBox_offset_w11);
-		left = (int)rect[0];
-		top = (int)rect[1];
-		char message_buf[100];
-		sprintf(message_buf, "Left: %d, Top: %d", left, top);
-		LOG_ONLY_ONCE(message_buf)
-
-		// Put rect address in message
-		sprintf(message_buf, "Rect address: 0x%p", rect);
-		LOG_ONLY_ONCE(message_buf)
-	}
-	else
-	{
-		int* rect = (int*)((unsigned char*)context + COverlayContext_DeviceClipBox_offset);
-		left = rect[0];
-		top = rect[1];
-	}
-
-	for (int i = 0; i < numLuts; i++)
-	{
-		if (luts[i].left == left && luts[i].top == top && luts[i].isHdr == hdr)
-		{
-			char message_buf[160];
-			sprintf(message_buf, "Matched LUT: monitor left=%d top=%d hdr=%d lutSize=%u", left, top, hdr, luts[i].size);
-			LOG_ONLY_ONCE(message_buf)
-			return &luts[i];
-		}
-	}
-
-	// 25H2 fallback: if this is the primary HDR context but no matching LUT found
-	// (game disabled HDR, context switched to SDR), try matching with opposite HDR flag
-	if (isWindows11_25h2 && g_primaryHdrContext == context)
-	{
-		for (int i = 0; i < numLuts; i++)
-		{
-			if (luts[i].left == left && luts[i].top == top && luts[i].isHdr != hdr)
-			{
-				char message_buf[160];
-				sprintf(message_buf, "Matched 25H2 primary HDR fallback LUT: left=%d top=%d requestedHdr=%d lutHdr=%d", left, top, hdr, luts[i].isHdr);
-				LOG_ONLY_ONCE(message_buf)
-				return &luts[i];
-			}
-		}
-	}
-
-	// 25H2 single-monitor safety fallback: if the DWM coordinate layout changes
-	// again but the user only configured one LUT for the current SDR/HDR mode,
-	// apply that LUT instead of silently doing nothing. Avoid this on multi-LUT
-	// setups so we do not apply the wrong display's calibration.
-	if (isWindows11_25h2)
-	{
-		lutData* singleModeLut = NULL;
-		int matchingModeLuts = 0;
-		for (int i = 0; i < numLuts; i++)
-		{
-			if (luts[i].isHdr == hdr)
-			{
-				singleModeLut = &luts[i];
-				matchingModeLuts++;
-			}
-		}
-
-		if (matchingModeLuts == 1 && singleModeLut != NULL)
-		{
-			char message_buf[192];
-			sprintf(message_buf, "25H2 single-LUT fallback: using configured LUT left=%d top=%d hdr=%d for detected left=%d top=%d",
-				singleModeLut->left, singleModeLut->top, hdr, left, top);
-			LOG_ONLY_ONCE(message_buf)
-			return singleModeLut;
-		}
-	}
-
-	if (isWindows11_25h2)
-	{
-		char message_buf[256];
-		sprintf(message_buf, "No LUT match: left=%d top=%d hdr=%d numLuts=%d", left, top, hdr, numLuts);
-		LOG_ONLY_ONCE(message_buf)
-		for (int i = 0; i < numLuts; i++)
-		{
-			sprintf(message_buf, "Configured LUT[%d]: left=%d top=%d hdr=%d size=%u", i, luts[i].left, luts[i].top, luts[i].isHdr, luts[i].size);
-			LOG_ONLY_ONCE(message_buf)
-		}
-	}
-
-	return NULL;
 }
 
 // ---- demura: panel banding correction -------------------------------------------------------
@@ -926,31 +665,6 @@ void InitializeStuff(ID3D11Device* inputDevice)
 
 			EXECUTE_WITH_LOG(device->CreateSamplerState(&samplerDesc, &samplerState))
 		}
-		for (int i = 0; i < numLuts; i++)
-		{
-			lutData* lut = &luts[i];
-
-			D3D11_TEXTURE3D_DESC desc = {};
-			desc.Width = lut->size;
-			desc.Height = lut->size;
-			desc.Depth = lut->size;
-			desc.MipLevels = 1;
-			desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
-			desc.Usage = D3D11_USAGE_IMMUTABLE;
-			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-
-			D3D11_SUBRESOURCE_DATA initData;
-			initData.pSysMem = lut->rawLut;
-			initData.SysMemPitch = lut->size * 4 * sizeof(float);
-			initData.SysMemSlicePitch = lut->size * lut->size * 4 * sizeof(float);
-
-			ID3D11Texture3D* tex;
-			EXECUTE_WITH_LOG(device->CreateTexture3D(&desc, &initData, &tex))
-			EXECUTE_WITH_LOG(device->CreateShaderResourceView((ID3D11Resource*)tex, NULL, &luts[i].textureView))
-			tex->Release();
-			free(lut->rawLut);
-			lut->rawLut = NULL;
-		}
 		{
 			D3D11_SAMPLER_DESC samplerDesc = {};
 			samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
@@ -1036,17 +750,10 @@ void UninitializeStuff()
 	RELEASE_IF_NOT_NULL(constantBuffer)
 	RELEASE_IF_NOT_NULL(g_maskView)
 	free(g_maskData);
-	for (int i = 0; i < numLuts; i++)
-	{
-		free(luts[i].rawLut);
-		RELEASE_IF_NOT_NULL(luts[i].textureView)
-	}
-	free(luts);
-	free(lutTargets);
 }
 
 // Shared rendering core. Does NOT release backBuffer - caller handles it.
-bool RenderLUT(void* cOverlayContext, ID3D11Texture2D* backBuffer, struct tagRECT* rects, int numRects)
+bool RenderLUT(ID3D11Texture2D* backBuffer, struct tagRECT* rects, int numRects)
 {
 	ID3D11RenderTargetView* renderTargetView;
 
@@ -1065,11 +772,6 @@ bool RenderLUT(void* cOverlayContext, ID3D11Texture2D* backBuffer, struct tagREC
 	else if (newBackBufferDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT)
 	{
 		index = 1;
-		// 25H2: Remember which context uses HDR - this is the primary/main monitor
-		if (isWindows11_25h2 && g_primaryHdrContext == NULL)
-		{
-			g_primaryHdrContext = cOverlayContext;
-		}
 	}
 
 	DemuraCheckReload();
@@ -1181,7 +883,7 @@ bool RenderLUT(void* cOverlayContext, ID3D11Texture2D* backBuffer, struct tagREC
 	return true;
 }
 
-bool ApplyLUT(void* cOverlayContext, IDXGISwapChain* swapChain, struct tagRECT* rects, int numRects)
+bool ApplyLUT(IDXGISwapChain* swapChain, struct tagRECT* rects, int numRects)
 {
 	try
 	{
@@ -1198,7 +900,7 @@ bool ApplyLUT(void* cOverlayContext, IDXGISwapChain* swapChain, struct tagRECT* 
 		ID3D11Texture2D* backBuffer;
 		EXECUTE_WITH_LOG(swapChain->GetBuffer(0, IID_ID3D11Texture2D, (void**)&backBuffer))
 
-		bool result = RenderLUT(cOverlayContext, backBuffer, rects, numRects);
+		bool result = RenderLUT(backBuffer, rects, numRects);
 		backBuffer->Release();
 		return result;
 	}
@@ -1219,7 +921,7 @@ bool ApplyLUT(void* cOverlayContext, IDXGISwapChain* swapChain, struct tagRECT* 
 }
 
 // Apply LUT directly from a back buffer texture (25H2 path - no swap chain needed)
-bool ApplyLUTDirect(void* cOverlayContext, ID3D11Texture2D* backBuffer, struct tagRECT* rects, int numRects)
+bool ApplyLUTDirect(ID3D11Texture2D* backBuffer, struct tagRECT* rects, int numRects)
 {
 	try
 	{
@@ -1231,7 +933,7 @@ bool ApplyLUTDirect(void* cOverlayContext, ID3D11Texture2D* backBuffer, struct t
 			InitializeStuff(dev);
 			dev->Release();
 		}
-		return RenderLUT(cOverlayContext, backBuffer, rects, numRects);
+		return RenderLUT(backBuffer, rects, numRects);
 	}
 	catch (std::exception& ex)
 	{
@@ -1369,15 +1071,8 @@ long long COverlayContext_Present_hook_24h2(void* self, void* overlaySwapChain, 
 				ID3D11Texture2D* backBuffer = GetBackBuffer_25H2(overlaySwapChain);
 				if (backBuffer)
 				{
-					if (ApplyLUTDirect(self, backBuffer, rectVec->start, rectVec->end - rectVec->start))
-						SetLUTActive(self);
-					else
-						UnsetLUTActive(self);
+					ApplyLUTDirect(backBuffer, rectVec->start, rectVec->end - rectVec->start);
 					backBuffer->Release();
-				}
-				else
-				{
-					UnsetLUTActive(self);
 				}
 			}
 			else
@@ -1391,12 +1086,7 @@ long long COverlayContext_Present_hook_24h2(void* self, void* overlaySwapChain, 
 			else
 				hwProtected = *((bool*)overlaySwapChain + IOverlaySwapChain_HardwareProtected_offset);
 
-			if (hwProtected)
-			{
-				LOG_ONLY_ONCE("Hardware protected - unsetting LUT active")
-				UnsetLUTActive(self);
-			}
-			else
+			if (!hwProtected)
 			{
 				IDXGISwapChain* swapChain = NULL;
 
@@ -1421,16 +1111,8 @@ long long COverlayContext_Present_hook_24h2(void* self, void* overlaySwapChain, 
 						IOverlaySwapChain_IDXGISwapChain_offset);
 				}
 
-				if (swapChain != NULL && ApplyLUT(self, swapChain, rectVec->start, rectVec->end - rectVec->start))
-				{
-					LOG_ONLY_ONCE("Setting LUTactive")
-					SetLUTActive(self);
-				}
-				else
-				{
-					LOG_ONLY_ONCE("Un-setting LUTactive")
-					UnsetLUTActive(self);
-				}
+				if (swapChain != NULL)
+					ApplyLUT(swapChain, rectVec->start, rectVec->end - rectVec->start);
 			}
 			} // end else (non-25H2)
 	}
@@ -1453,12 +1135,7 @@ long COverlayContext_Present_hook(void* self, void* overlaySwapChain, unsigned i
 		else
 			hwProtected = *((bool*)overlaySwapChain + IOverlaySwapChain_HardwareProtected_offset);
 
-		if (hwProtected)
-		{
-			LOG_ONLY_ONCE("Hardware protected - unsetting LUT active")
-			UnsetLUTActive(self);
-		}
-		else
+		if (!hwProtected)
 		{
 			IDXGISwapChain* swapChain;
 
@@ -1477,16 +1154,7 @@ long COverlayContext_Present_hook(void* self, void* overlaySwapChain, unsigned i
 					IOverlaySwapChain_IDXGISwapChain_offset);
 			}
 
-			if (ApplyLUT(self, swapChain, rectVec->start, rectVec->end - rectVec->start))
-			{
-				LOG_ONLY_ONCE("Setting LUTactive")
-				SetLUTActive(self);
-			}
-			else
-			{
-				LOG_ONLY_ONCE("Un-setting LUTactive")
-				UnsetLUTActive(self);
-			}
+			ApplyLUT(swapChain, rectVec->start, rectVec->end - rectVec->start);
 		}
 	}
 
@@ -1677,16 +1345,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
 						break;
 					}
 				}
-
-				DWORD rev;
-				DWORD revSize = sizeof(rev);
-				RegGetValueA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "UBR", RRF_RT_DWORD,
-				             NULL, &rev, &revSize);
-
-				if (rev >= 706)
-				{
-					// COverlayContext_DeviceClipBox_offset_w11 += 8;
-				}
 			}
 			else
 			{
@@ -1738,10 +1396,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
 				? COverlayContext_Present_orig_24h2 != NULL
 				: COverlayContext_Present_orig != NULL;
 
-			sprintf(startupMessage, "DWM LUT signatures: foundPresent=%d present24=0x%p presentLegacy=0x%p directFlip24=0x%p overlays=0x%p overlayTestMode=0x%p numLuts=%d",
+			sprintf(startupMessage, "DWM LUT signatures: foundPresent=%d present24=0x%p presentLegacy=0x%p directFlip24=0x%p overlays=0x%p overlayTestMode=0x%p",
 				foundPresent, COverlayContext_Present_orig_24h2, COverlayContext_Present_orig,
 				COverlayContext_IsCandidateDirectFlipCompatbile_orig_24h2, COverlayContext_OverlaysEnabled_orig,
-				g_pOverlayTestMode, numLuts);
+				g_pOverlayTestMode);
 			LOG_ONLY_ONCE(startupMessage)
 
 			if (foundPresent && g_demuraLoaded)
