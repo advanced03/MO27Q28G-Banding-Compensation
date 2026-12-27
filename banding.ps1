@@ -45,10 +45,11 @@ function Invoke-Remote([IntPtr]$h, [string]$fn, [IntPtr]$arg) {
 }
 
 function Add-Dll([switch]$untested) {
-  if (Test-Path "$dest\lockout.txt") { Write-Host "Blocked after a DWM crash (use "Clear crash lockout")."; return }
+  if (Test-Path "$dest\lockout.txt") { Write-Host "Blocked after a DWM crash (use Clear crash lockout)."; return }
   $hash = (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash
   if (-not $untested -and @(Get-Content "$dest\trusted.txt" -ErrorAction SilentlyContinue) -notcontains $hash) {
     Write-Host "This dwmcore.dll has not been tested yet. Run the test first."; return }
+  if (-not $untested -and -not (Test-DllApproved)) { Write-Host "The installed DLL is not the one that passed the colour test."; return }
   $p = Get-Dwm
   if (Get-Loaded) { return }
   $h = [W]::OpenProcess(0x43A, $false, $p.Id)
@@ -73,18 +74,43 @@ function Remove-Dll {
   if (-not (Get-Loaded)) { Remove-Item "$dest\injected.txt" -ErrorAction SilentlyContinue }
 }
 
+function Test-DllApproved {
+  $ok = Get-Content "$app\dll.sha256" -ErrorAction SilentlyContinue
+  [bool]$ok -and (Test-Path $dll) -and (Get-FileHash $dll).Hash -eq $ok
+}
+
+# C:\Windows\Temp is voor iedereen beschrijfbaar: een vooraf aangemaakte map eerst volledig overnemen
+function Protect-Dest {
+  if ((Test-Path $dest) -and ((Get-Item $dest -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "$dest is a link. Delete it and try again." }
+  New-Item -ItemType Directory -Force $dest | Out-Null
+  icacls $dest /setowner "*S-1-5-32-544" /T /C /L | Out-Null
+  icacls $dest /reset /T /C /L | Out-Null
+  $user = (Get-CimInstance Win32_ComputerSystem).UserName
+  if (-not $user) { $user = $env:USERNAME }
+  icacls $dest /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-90-0:(OI)(CI)RX" "${user}:(OI)(CI)RX" | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "Could not secure $dest" }
+  if (Get-ChildItem $dest -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) { throw "$dest contains links. Delete it and try again." }
+  $user
+}
+
 function Install-Files {
   if (-not (Test-Path "$here\build\dwm_demura.dll")) { throw "Build the DLL first" }
   if ((Test-Path $dest) -and (Get-Loaded)) { throw "The DLL is still loaded, choose Stop first" }
-  New-Item -ItemType Directory -Force $dest | Out-Null
-  Copy-Item "$here\build\dwm_demura.dll","$here\demura\mask.f32" $dest -Force
+  $user = Protect-Dest
+  Remove-Item $dll,"$dest\dwm_demura.log","$dest\trusted.txt","$dest\passed.txt" -Force -ErrorAction SilentlyContinue
+  Copy-Item "$here\build\dwm_demura.dll" $dest -Force
+  # een geinstalleerd masker blijft staan; anders eigen masker uit de map, anders het meegeleverde
+  if (-not (Test-Path "$dest\mask.f32")) {
+    $m = if (Test-Path "$here\demura\mask.user.f32") { "mask.user.f32" } else { "mask.f32" }
+    Copy-Item "$here\demura\$m" "$dest\mask.f32"
+  }
   if (-not (Test-Path $cfg)) { Copy-Item "$here\demura\config.txt" $cfg }
   $log = "$dest\dwm_demura.log"
   if (-not (Test-Path $log)) { New-Item $log | Out-Null }
-  Set-Content "$env:SystemRoot\Temp\dwm_lut_log_path.txt" $log -Encoding ascii
-  icacls $dest /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-90-0:(OI)(CI)RX" "${env:USERNAME}:(OI)(CI)RX" | Out-Null
-  icacls "$dest\*" /reset | Out-Null
-  icacls $cfg /grant "${env:USERNAME}:M" | Out-Null
+  $logPath = "$env:SystemRoot\Temp\dwm_lut_log_path.txt"
+  Remove-Item $logPath -Force -ErrorAction SilentlyContinue   # nooit een bestaand bestand van een ander hergebruiken
+  Set-Content $logPath $log -Encoding ascii
+  icacls $cfg /grant "${user}:M" | Out-Null
   icacls $log /grant "*S-1-5-90-0:M" | Out-Null
   icacls "$env:SystemRoot\Temp\dwm_lut_log_path.txt" /grant "*S-1-5-90-0:R" | Out-Null
 }
@@ -92,6 +118,13 @@ function Install-Files {
 function Set-Key($key, $val) {
   $t = @(Get-Content $cfg) | ForEach-Object { if ($_ -match "^$key=") { "$key=$val" } else { $_ } }
   Set-Content $cfg $t -Encoding ascii
+}
+
+# Geeft "lock" bij de derde DWM-herstart binnen 10 minuten, anders "retry"
+function Register-Crash($file, [datetime]$now = (Get-Date)) {
+  Add-Content $file $now.ToString("s")
+  $recent = @(Get-Content $file | Where-Object { [datetime]$_ -gt $now.AddMinutes(-10) })
+  if ($recent.Count -ge 3) { "lock" } else { "retry" }
 }
 
 function Watch {
@@ -116,24 +149,27 @@ function Watch {
     $wasDown = $down
     if ($tick-- -gt 0) { continue }
     $tick = 20
-    if (Test-Path "$dest\stop.flag") { Remove-Dll; Remove-Item "$dest\stop.flag"; return }
-    $inj = Get-Content "$dest\injected.txt" -ErrorAction SilentlyContinue
-    if ($inj) {
-      $id, $boot = $inj.Split("|")
-      if ($boot -ne (Get-Boot)) { Remove-Item "$dest\injected.txt" }
-      elseif ([int]$id -ne (Get-Dwm).Id) {
-        # eerste herstart binnen een uur: na 1 minuut opnieuw; tweede: blokkeren
-        Add-Content "$dest\crashes.txt" (Get-Date).ToString("s")
-        $recent = @(Get-Content "$dest\crashes.txt" | Where-Object { [datetime]$_ -gt (Get-Date).AddHours(-1) })
-        if ($recent.Count -ge 2) { Set-Content "$dest\lockout.txt" (Get-Date) } else { $retryAt = (Get-Date).AddSeconds(60) }
-        Remove-Item "$dest\injected.txt" }
+    try {
+      if (Test-Path "$dest\stop.flag") { Remove-Dll; Remove-Item "$dest\stop.flag"; return }
+      $inj = Get-Content "$dest\injected.txt" -ErrorAction SilentlyContinue
+      if ($inj) {
+        $id, $boot = $inj.Split("|")
+        if ($boot -ne (Get-Boot)) { Remove-Item "$dest\injected.txt" }
+        elseif ((Get-Dwm) -and [int]$id -ne (Get-Dwm).Id) {
+          if ((Register-Crash "$dest\crashes.txt") -eq "lock") { Set-Content "$dest\lockout.txt" (Get-Date) }
+          else { $retryAt = (Get-Date).AddSeconds(60) }
+          Remove-Item "$dest\injected.txt" }
+      }
+      if (Get-Process $antiCheat -ErrorAction SilentlyContinue) { $acSeen = Get-Date }
+      if ($off -or ((Get-Date) - $acSeen).TotalSeconds -lt 15) { Remove-Dll } elseif ((Get-Date) -ge $retryAt) { Add-Dll }
+      if (Get-Loaded) {
+        $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+        [void][W]::SetWindowPos($hw, [IntPtr](-1), $b.Right - 1, $b.Bottom - 1, 1, 1, 0x50)
+      } else { [void][W]::ShowWindow($hw, 0) }
+    } catch {
+      Add-Content "$dest\watcher.log" "$((Get-Date).ToString('s')) $_"
+      Start-Sleep -Seconds 2
     }
-    if (Get-Process $antiCheat -ErrorAction SilentlyContinue) { $acSeen = Get-Date }
-    if ($off -or ((Get-Date) - $acSeen).TotalSeconds -lt 15) { Remove-Dll } elseif ((Get-Date) -ge $retryAt) { Add-Dll }
-    if (Get-Loaded) {
-      $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-      [void][W]::SetWindowPos($hw, [IntPtr](-1), $b.Right - 1, $b.Bottom - 1, 1, 1, 0x50)
-    } else { [void][W]::ShowWindow($hw, 0) }
   }
 }
 
@@ -183,7 +219,7 @@ function Tune($page = "") {
           Copy-Item "$dest\mask.prev" "$dest\mask.new" -Force
         }
         Move-Item "$dest\mask.new" "$dest\mask.f32" -Force
-        Copy-Item "$dest\mask.f32" "$here\demura\mask.f32" -Force   # anders zet de kleurentest het oude masker terug
+        Copy-Item "$dest\mask.f32" "$here\demura\mask.user.f32" -Force   # persoonlijke kopie, niet in Git
       } elseif ($rq.Url.AbsolutePath -eq "/api/config") {
         if ($rq.HttpMethod -eq "POST") {
           if ($rq.Headers["Origin"] -ne "http://localhost:8766") { throw "unexpected origin" }
@@ -197,7 +233,7 @@ function Tune($page = "") {
         }
         $body = Get-Cfg
       } elseif ($rq.Url.AbsolutePath -in "/", "/tune.html", "/generate.html", "/banding_test.html") {
-        $type = "text/html; charset=utf-8"; $body = [IO.File]::ReadAllText("$here\" + $(if ($rq.Url.AbsolutePath -eq "/") { "tune.html" } else { $rq.Url.AbsolutePath.TrimStart("/") }))
+        $type = "text/html; charset=utf-8"; $body = [IO.File]::ReadAllText("$here/" + $(if ($rq.Url.AbsolutePath -eq "/") { "tune.html" } else { $rq.Url.AbsolutePath.TrimStart("/") }))
       } else { $rs.StatusCode = 404 }
     } catch { $rs.StatusCode = 400; Write-Host $_ }
     if ($bin) { $b = $bin } else { $b = [Text.Encoding]::UTF8.GetBytes($body) }
@@ -247,7 +283,9 @@ function Test-Trusted {
 }
 
 function Assert-Tested {
-  if (-not (Test-Path $dll) -or -not (Test-Trusted)) { throw "Run the colour test first (also needed after a Windows update)" }
+  if (-not (Test-DllApproved) -or -not (Test-Trusted)) { throw "Run the colour test first (also needed after a Windows update)" }
+  $built = "$here\build\dwm_demura.dll"
+  if ((Test-Path $built) -and (Get-FileHash $built).Hash -ne (Get-FileHash $dll).Hash) { throw "The DLL was rebuilt. Run the colour test again." }
 }
 
 # Vaste kopie van het script, zodat de map met de download verplaatst of weggegooid mag worden
@@ -267,6 +305,7 @@ function Start-Demura {
   Assert-Tested
   if (Test-Path "$dest\lockout.txt") { throw "Locked out after a DWM crash. Check the log, then clear the lockout." }
   Stop-Demura   # een draaiende (oudere) watcher eerst vervangen
+  Set-Key "debug_swap_red_blue" 0   # na een afgebroken kleurentest
   (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash | Set-Content "$dest\trusted.txt"
   Install-App
   if (Get-ScheduledTask $task -ErrorAction SilentlyContinue) { Register-Autostart }
@@ -282,11 +321,7 @@ function Invoke-Action($name) {
     "test"   { Test-Hook }
     "start"  { Start-Demura }
     "mask"   { Open-Page "mask"; Say "Mask generator opened in your browser." }
-    "tune"   {
-      if (-not (Test-Path $cfg)) { throw "Not installed yet: run the test first" }
-      Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" tune"
-      Say "Tuning screen opened in your browser."
-    }
+    "tune"   { Open-Page "tune"; Say "Tuning screen opened in your browser." }
     "stop"   { if (Test-Path $dest) { Stop-Demura }; "Stopped" }
     "autoon" { Assert-Tested; Install-App; Register-Autostart; "Autostart enabled" }
     "autooff" { if (Get-ScheduledTask $task -ErrorAction SilentlyContinue) { Unregister-ScheduledTask $task -Confirm:$false }; "Autostart disabled" }
@@ -301,7 +336,7 @@ function Read-Key([int]$seconds = 0, [string]$label = "") {
   while ($seconds -eq 0 -or (Get-Date) -lt $end) {
     if ([Console]::KeyAvailable) { if ($label) { Write-Host "" }; return [Console]::ReadKey($true) }
     $left = [int][Math]::Ceiling(($end - (Get-Date)).TotalSeconds)
-    if ($label -and $seconds -and $left -ne $shown) { Write-Host ("`r   $label in {0}s  " -f $left) -NoNewline -ForegroundColor DarkGray; $shown = $left }
+    if ($label -and $seconds -and $left -ne $shown) { Write-Host ("`r   $label in {0}s  " -f $left) -NoNewline -ForegroundColor Gray; $shown = $left }
     Start-Sleep -Milliseconds 50
   }
   if ($label) { Write-Host "" }
@@ -349,11 +384,13 @@ function Test-Hook {
     if (-not (Get-Loaded)) { throw "The DLL is not loaded, see $dest\dwm_demura.log" }
     Start-Sleep -Milliseconds 800
     Show-Swatches
-    Say "Did the blocks swap colours? [Y/N]" Yellow
+    Say "Did the blocks swap colours? [Y/N]  (not sure = N)" Yellow
     do { $k = Read-Key 30 "No answer counts as 'no'" } while ($k -and "$($k.Key)" -notin "Y","N")
     $ok = $k -and "$($k.Key)" -eq "Y"
   } finally { Set-Key "debug_swap_red_blue" 0; Remove-Dll }
   if (-not $ok) { throw "Test not passed. Do not start; check $dest\dwm_demura.log" }
+  New-Item -ItemType Directory -Force $app | Out-Null
+  (Get-FileHash $dll).Hash | Set-Content "$app\dll.sha256"
   Set-Content "$dest\passed.txt" (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash
   Say "[OK] Test passed." Green
   Say "Start the correction now? [Y/N]" Yellow
@@ -362,46 +399,43 @@ function Test-Hook {
 }
 
 function Get-State {
-  $hash = (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash
-  @{ built = Test-Path "$here\build\dwm_demura.dll"
-     tested = @(Get-Content "$dest\trusted.txt","$dest\passed.txt" -ErrorAction SilentlyContinue) -contains $hash
-     loaded = [bool](Get-Loaded); watcher = Test-Watcher
+  @{ loaded = [bool](Get-Loaded); watcher = Test-Watcher
      auto = [bool](Get-ScheduledTask $task -ErrorAction SilentlyContinue)
      locked = Test-Path "$dest\lockout.txt"
      updated = (Test-Path "$dest\trusted.txt") -and -not (Test-Trusted) }
 }
 
 function Get-Next($s) {
-  if ($s.updated) { return "2", "Windows was updated. Run the colour test again." }
-  if ($s.locked) { return "8", "DWM crashed earlier. Check the log, then clear the lockout." }
-  if ($s.watcher) { return "4", "Running. Tune the strength until the stripes fade." }
-  if ($s.tested) { return "3", "Ready. Start the correction." }
-  if ($s.built) { return "2", "DLL is built. Run the colour test." }
-  return "1", "First time here: build the DLL."
+  # welke regel bij openen geselecteerd is, en een eventuele waarschuwing
+  if ($s.updated) { return "test", "Windows was updated. Run the colour test again." }
+  if ($s.locked) { return "unlock", "DWM crashed earlier. Check the log, then clear the lockout." }
+  if ($s.watcher) { return "tune", "" }
+  if (Test-Path $dll) { return "start", "" }
+  return "build", ""
 }
 
 $items = @(
-  @("1","SETUP","Build DLL","build","Compile the DLL (needed once)"),
-  @("2","SETUP","Colour test","test","Check that the correction reaches the screen"),
-  @("3","USE","Start","start","Turn the correction on"),
-  @("4","USE","Tune strength","tune","Open the tuning screen in your browser"),
-  @("5","USE","Stop","stop","Turn the correction off"),
-  @("6","SYSTEM","Enable autostart","autoon","Start automatically when you sign in"),
-  @("7","SYSTEM","Disable autostart","autooff","Do not start when you sign in"),
-  @("8","SYSTEM","Clear crash lockout","unlock","Allow loading again after a DWM crash"),
-  @("9","SYSTEM","Uninstall","uninstall","Remove everything that was installed"),
-  @("M","SYSTEM","New mask","mask","Make a mask from new photos"),
-  @("0","SYSTEM","Exit","exit","Close (a running correction stays on)"))
+  @("1","SETUP","Build DLL","build"),
+  @("2","SETUP","Colour test","test"),
+  @("3","USE","Start","start"),
+  @("M","USE","New mask","mask"),
+  @("4","USE","Tune strength","tune"),
+  @("5","USE","Stop","stop"),
+  @("6","SYSTEM","Enable autostart","autoon"),
+  @("7","SYSTEM","Disable autostart","autooff"),
+  @("8","SYSTEM","Clear crash lockout","unlock"),
+  @("9","SYSTEM","Uninstall","uninstall"),
+  @("0","SYSTEM","Exit","exit"))
 
 function Show-Screen($s, $sel, $next) {
   Clear-Host
   Write-Host ""
-  Write-Host "   WOLED BANDING COMPENSATION   " -BackgroundColor DarkCyan -ForegroundColor White -NoNewline
-  Write-Host "  MO27Q28G" -ForegroundColor DarkGray
+  Write-Host "   WOLED BANDING COMPENSATION   " -BackgroundColor DarkCyan -ForegroundColor Black -NoNewline
+  Write-Host "  MO27Q28G" -ForegroundColor Gray
   Write-Host ""
   foreach ($p in @(@("Correction",$s.loaded,"ON","off"), @("Autostart",$s.auto,"enabled","disabled"))) {
-    Write-Host ("   {0,-12}" -f $p[0]) -NoNewline -ForegroundColor DarkGray
-    if ($p[1]) { Write-Host "* $($p[2])" -ForegroundColor Green } else { Write-Host "- $($p[3])" -ForegroundColor DarkGray }
+    Write-Host ("   {0,-12}" -f $p[0]) -NoNewline -ForegroundColor Gray
+    if ($p[1]) { Write-Host "* $($p[2])" -ForegroundColor Green } else { Write-Host "- $($p[3])" -ForegroundColor Gray }
   }
   if ($s.locked) { Say "! Locked out after a DWM crash" Red }
   $group = ""
@@ -421,7 +455,7 @@ function Show-Menu {
   $sel = -1
   while ($true) {
     $s = Get-State; $next = Get-Next $s
-    if ($sel -lt 0) { $sel = [int]$next[0] - 1 }
+    if ($sel -lt 0) { for ($i = 0; $i -lt $items.Count; $i++) { if ($items[$i][3] -eq $next[0]) { $sel = $i } } }
     $run = $null
     while ($null -eq $run) {
       Show-Screen $s $sel $next
@@ -440,15 +474,16 @@ function Show-Menu {
     try {
       Invoke-Action $action | Out-Host
       Write-Host ""
-      [void](Read-Key 6 "Any key to go back, auto return")
+      [void](Read-Key 15 "Any key to go back, auto return")
       $sel = -1
     } catch {
-      Write-Host ""; Say "[X] $_" Red; Say "Press any key to go back." DarkGray
+      Write-Host ""; Say "[X] $_" Red; Say "Press any key to go back." Gray
       [void](Read-Key)
     }
   }
 }
 
+if ($MyInvocation.InvocationName -eq ".") { return }   # tests laden alleen de functies
 [Diagnostics.Process]::EnterDebugMode()
 switch ($cmd) {
   "menu"  { Show-Menu }

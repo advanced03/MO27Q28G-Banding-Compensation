@@ -53,6 +53,8 @@ Only half is added because a measurement is never perfect. One round is usually 
 
 ## Tuning
 
+Hold **Space** to compare with the correction off.
+
 Pick a grey level and change the strength until the bands are least visible. Keep the window maximized, **not fullscreen**, because fullscreen bypasses DWM.
 
 With HDR on, SDR white = 80 + 4 × the Windows *SDR content brightness* value, and is only used to label the grey levels. With HDR off, the shader also uses it during normal use.
@@ -61,10 +63,11 @@ The default curve was tuned on the original author's panel.
 
 ## Safety
 
-- The DLL is unloaded while a known anti-cheat process is running.
-- If DWM restarts while the DLL is loaded, loading is retried after 1 minute. A second restart within an hour blocks loading until you clear the lockout.
-- After `dwmcore.dll` changes, run the colour test again.
+- The watcher tries to unload the DLL when it sees a listed anti-cheat process (checked every 2 seconds). This is no guarantee against detection or bans, and it is not active during the colour test.
+- If DWM restarts while the DLL is loaded, loading is retried after 1 minute. Three restarts within 10 minutes block loading until you clear the lockout.
+- After `dwmcore.dll` changes or after rebuilding the DLL, run the colour test again. The DLL is only loaded if its hash matches the tested one.
 - The autostart script runs from `C:\Program Files\WoledDemura`.
+- The colour test takes ownership of the install folder and resets its permissions.
 - Installed files are in `C:\Windows\Temp\demura`; only `config.txt` and the log are writable without admin rights (the log by DWM).
 
 **Uninstall (9)** removes the autostart task, the loaded DLL and both folders above. Delete the download folder yourself.
