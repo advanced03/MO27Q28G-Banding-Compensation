@@ -18,6 +18,10 @@ Software demura for OLED monitors with banding near black. It works by taking ph
 winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 ```
 
+## Colour test
+
+The yellow and cyan blocks must swap colours.
+
 ## Menu
 
 Run `banding.cmd` to open the menu.
@@ -38,6 +42,8 @@ Run `banding.cmd` to open the menu.
 Ctrl+Alt+Shift+F12 toggles the correction.
 
 ## Making a mask
+
+No mask is included, because every panel is different. Until you make one, the correction does nothing visible.
 
 Choose **M** and follow the guide on the page: 9 to 11 JPG or PNG photos of the grey screen, taken in a dark room from different positions. Check the four corners in each photo, install the mask, then tune again. **Restore previous mask** goes one step back.
 

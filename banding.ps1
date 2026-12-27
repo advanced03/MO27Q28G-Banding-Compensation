@@ -1,5 +1,5 @@
 # PowerShell port of demura_ctl.py and tune_server.py (GPL-3.0). No Python needed.
-param([string]$cmd = "menu")
+param([string]$cmd = "menu", [string]$id = "")
 $ErrorActionPreference = "Stop"
 [Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::InvariantCulture
 $here = $PSScriptRoot
@@ -80,13 +80,23 @@ function Test-DllApproved {
 }
 
 # C:\Windows\Temp is voor iedereen beschrijfbaar: een vooraf aangemaakte map eerst volledig overnemen
+function Get-SignedInUser {
+  $u = (Get-CimInstance Win32_ComputerSystem).UserName
+  if ($u) { $u } else { "$env:USERDOMAIN\$env:USERNAME" }
+}
+
+# Vangnet voor de kleurentest: draait verborgen en herstelt als het testvenster is gesloten
+function Undo-Test($id) {
+  Start-Sleep -Seconds 45
+  if ((Get-Content "$dest\test.id" -ErrorAction SilentlyContinue) -eq $id) { Set-Key "debug_swap_red_blue" 0; Remove-Dll }
+}
+
 function Protect-Dest {
   if ((Test-Path $dest) -and ((Get-Item $dest -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "$dest is a link. Delete it and try again." }
   New-Item -ItemType Directory -Force $dest | Out-Null
   icacls $dest /setowner "*S-1-5-32-544" /T /C /L | Out-Null
   icacls $dest /reset /T /C /L | Out-Null
-  $user = (Get-CimInstance Win32_ComputerSystem).UserName
-  if (-not $user) { $user = $env:USERNAME }
+  $user = Get-SignedInUser
   icacls $dest /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-90-0:(OI)(CI)RX" "${user}:(OI)(CI)RX" | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "Could not secure $dest" }
   if (Get-ChildItem $dest -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) { throw "$dest contains links. Delete it and try again." }
@@ -102,17 +112,14 @@ function Install-Files {
   # een geinstalleerd masker blijft staan; anders eigen masker uit de map, anders het meegeleverde
   if (-not (Test-Path "$dest\mask.f32")) {
     $m = if (Test-Path "$here\demura\mask.user.f32") { "mask.user.f32" } else { "mask.f32" }
-    Copy-Item "$here\demura\$m" "$dest\mask.f32"
+    if (Test-Path "$here\demura\$m") { Copy-Item "$here\demura\$m" "$dest\mask.f32" }
+    else { [IO.File]::WriteAllBytes("$dest\mask.f32", (New-Object byte[] (2560 * 1440 * 4))) }   # neutraal masker
   }
   if (-not (Test-Path $cfg)) { Copy-Item "$here\demura\config.txt" $cfg }
   $log = "$dest\dwm_demura.log"
   if (-not (Test-Path $log)) { New-Item $log | Out-Null }
-  $logPath = "$env:SystemRoot\Temp\dwm_lut_log_path.txt"
-  Remove-Item $logPath -Force -ErrorAction SilentlyContinue   # nooit een bestaand bestand van een ander hergebruiken
-  Set-Content $logPath $log -Encoding ascii
   icacls $cfg /grant "${user}:M" | Out-Null
   icacls $log /grant "*S-1-5-90-0:M" | Out-Null
-  icacls "$env:SystemRoot\Temp\dwm_lut_log_path.txt" /grant "*S-1-5-90-0:R" | Out-Null
 }
 
 function Set-Key($key, $val) {
@@ -207,6 +214,8 @@ function Tune($page = "") {
         $done = $true
       } elseif ($rq.Url.AbsolutePath -eq "/api/mask" -and $rq.HttpMethod -eq "GET") {
         $bin = [IO.File]::ReadAllBytes("$dest\mask.f32"); $type = "application/octet-stream"
+      } elseif ($rq.Url.AbsolutePath -eq "/api/mask/restore" -and $rq.HttpMethod -eq "GET") {
+        $body = @{ exists = (Test-Path "$dest\mask.prev") } | ConvertTo-Json -Compress
       } elseif ($rq.Url.AbsolutePath -in "/api/mask", "/api/mask/restore") {
         if ($rq.HttpMethod -ne "POST" -or $rq.Headers["Origin"] -ne "http://localhost:8766") { throw "unexpected origin" }
         if ($rq.Url.AbsolutePath -eq "/api/mask") {
@@ -295,10 +304,12 @@ function Install-App {
 }
 
 function Register-Autostart {
+  $user = Get-SignedInUser
+  if ($user -ne [Security.Principal.WindowsIdentity]::GetCurrent().Name) { throw "Autostart needs the signed-in account ($user) to be an administrator" }
   $a = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$app\banding.ps1`" watch"
-  $t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; $t.Delay = "PT30S"
+  $t = New-ScheduledTaskTrigger -AtLogOn -User $user; $t.Delay = "PT30S"
   $o = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0
-  Register-ScheduledTask $task -Action $a -Trigger $t -Settings $o -RunLevel Highest -Force | Out-Null
+  Register-ScheduledTask $task -Action $a -Trigger $t -Settings $o -User $user -RunLevel Highest -Force | Out-Null
 }
 
 function Start-Demura {
@@ -365,11 +376,11 @@ function Show-Swatches {
   Write-Host ""
   foreach ($row in 1..4) {
     $a = "              "; $b = $a
-    if ($row -eq 2) { $a = "  LEFT = RED  "; $b = " RIGHT = BLUE " }
+    if ($row -eq 2) { $a = "LEFT = YELLOW "; $b = " RIGHT = CYAN " }
     Write-Host "     " -NoNewline
-    Write-Host $a -NoNewline -BackgroundColor Red -ForegroundColor White
+    Write-Host $a -NoNewline -BackgroundColor Yellow -ForegroundColor Black
     Write-Host "    " -NoNewline
-    Write-Host $b -BackgroundColor Blue -ForegroundColor White
+    Write-Host $b -BackgroundColor Cyan -ForegroundColor Black
   }
   Write-Host ""
 }
@@ -379,6 +390,8 @@ function Test-Hook {
   if (Test-Path $dest) { Stop-Demura }
   Install-Files; Set-Key "debug_swap_red_blue" 1
   $ok = $false
+  $id = "$([guid]::NewGuid())"; Set-Content "$dest\test.id" $id
+  Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" testguard $id"
   try {
     Add-Dll -untested
     if (-not (Get-Loaded)) { throw "The DLL is not loaded, see $dest\dwm_demura.log" }
@@ -387,7 +400,7 @@ function Test-Hook {
     Say "Did the blocks swap colours? [Y/N]  (not sure = N)" Yellow
     do { $k = Read-Key 30 "No answer counts as 'no'" } while ($k -and "$($k.Key)" -notin "Y","N")
     $ok = $k -and "$($k.Key)" -eq "Y"
-  } finally { Set-Key "debug_swap_red_blue" 0; Remove-Dll }
+  } finally { Set-Key "debug_swap_red_blue" 0; Remove-Dll; Remove-Item "$dest\test.id" -ErrorAction SilentlyContinue }
   if (-not $ok) { throw "Test not passed. Do not start; check $dest\dwm_demura.log" }
   New-Item -ItemType Directory -Force $app | Out-Null
   (Get-FileHash $dll).Hash | Set-Content "$app\dll.sha256"
@@ -488,6 +501,7 @@ if ($MyInvocation.InvocationName -eq ".") { return }   # tests laden alleen de f
 switch ($cmd) {
   "menu"  { Show-Menu }
   "watch" { Watch }
+  "testguard" { Undo-Test $id }
   "tune"  { Tune }
   "mask"  { Tune "generate.html" }
   default { Invoke-Action $cmd }

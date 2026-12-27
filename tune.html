@@ -16,6 +16,7 @@
   small { color: #999; display: block; }
   button, input[type=number] { border-color: #707070 !important; }
   button.sel { border-color: #8ab !important; }
+  button.on { border: 2px solid #8ab !important; color: #fff; }   /* aan: rand, gekozen: gevuld */
   button.primary { color: #fff; border: 2px solid #ddd !important; }
   #hint { position: fixed; left: 12px; bottom: 8px; font: 12px "Segoe UI", sans-serif; color: #777; display: none; }
   #hud.hidden ~ #hint { display: block; }
@@ -119,7 +120,7 @@ function render() {
   $('slider').value = strengths[cur];
   if (document.activeElement !== $('val')) $('val').value = strengths[cur].toFixed(2);
   $('toggle').textContent = cfg.enabled ? 'Correction: ON (C)' : 'Correction: OFF (C)';
-  $('toggle').className = cfg.enabled ? 'sel' : '';
+  $('toggle').className = cfg.enabled ? 'on' : '';
   if (document.activeElement !== $('white')) $('white').value = cfg.sdr_white_nits;
   const sl = (cfg.sdr_white_nits - 80) / 4;
   if (document.activeElement !== $('bright')) $('bright').value = sl <= 100 ? Math.round(sl * 10) / 10 : '';

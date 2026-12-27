@@ -30,8 +30,7 @@
 #define _STRINGIFY(x) #x
 #define STRINGIFY(x) _STRINGIFY(x)
 #define RESIZE(x, y) realloc(x, (y) * sizeof(*x));
-#define LOG_FILE_PATH R"(%TEMP%\dwm_lut.log)"
-#define LOG_PATH_FILE R"(%SYSTEMROOT%\Temp\dwm_lut_log_path.txt)"
+#define LOG_FILE_PATH R"(%SYSTEMROOT%\Temp\demura\dwm_demura.log)"
 #define MAX_LOG_FILE_SIZE 20 * 1024 * 1024
 #ifdef _DEBUG
 #define DEBUG_MODE true
@@ -105,25 +104,9 @@
 
 void log_to_file(const char* log_buf)
 {
+	// vast pad in de beveiligde installatiemap; geen instelbaar pad
 	char logFilePath[MAX_PATH];
 	ExpandEnvironmentStringsA(LOG_FILE_PATH, logFilePath, sizeof(logFilePath));
-
-	char logPathFile[MAX_PATH];
-	ExpandEnvironmentStringsA(LOG_PATH_FILE, logPathFile, sizeof(logPathFile));
-	FILE* pPathFile = fopen(logPathFile, "r");
-	if (pPathFile != NULL)
-	{
-		char configuredLogFilePath[MAX_PATH];
-		if (fgets(configuredLogFilePath, sizeof(configuredLogFilePath), pPathFile) != NULL)
-		{
-			configuredLogFilePath[strcspn(configuredLogFilePath, "\r\n")] = '\0';
-			if (configuredLogFilePath[0] != '\0')
-			{
-				strcpy_s(logFilePath, configuredLogFilePath);
-			}
-		}
-		fclose(pPathFile);
-	}
 
 	FILE* pFile = fopen(logFilePath, "a");
 	if (pFile == NULL)
@@ -259,8 +242,14 @@ const int IOverlaySwapChain_HardwareProtected_offset_w11_24h2 = 0x64;
  *
  * 40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 F9 48 81 EC F8 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 EF 4C 8B 65 ?? 48 8B D9
  */
-// 26300: uit dwmcore.dll + PDB (COverlayContext::Present, RVA 0x185890)
 const unsigned char COverlayContext_Present_bytes_w11_25h2[] = {
+	0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8D, 0x6C,
+	0x24, 0xF9, 0x48, 0x81, 0xEC, 0xF8, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05,
+	'?', '?', '?', '?', 0x48, 0x33, 0xC4, 0x48, 0x89, 0x45, 0xEF, 0x4C, 0x8B, 0x65, '?', 0x48, 0x8B, 0xD9
+};
+
+// 26300: uit dwmcore.dll + PDB (COverlayContext::Present, RVA 0x185890)
+const unsigned char COverlayContext_Present_bytes_w11_26300[] = {
 	0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x8D, 0x6C, 0x24, 0xF9, 0x48, 0x81, 0xEC, 0x98, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05, '?', '?', '?', '?', 0x48, 0x33, 0xC4, 0x48, 0x89, 0x45, 0xEF, 0x4C, 0x8B, 0x6D, 0x77, 0x48, 0x8B, 0xF9
 };
 
@@ -492,112 +481,6 @@ void DrawRectangle(struct tagRECT* rect, int index)
 int numLuts;
 
 lutData* luts;
-
-bool ParseLUT(lutData* lut, char* filename)
-{
-	FILE* file = fopen(filename, "r");
-	if (file == NULL) return false;
-
-	char line[256];
-	unsigned int lutSize;
-
-	while (1)
-	{
-		if (!fgets(line, sizeof(line), file))
-		{
-			fclose(file);
-			return false;
-		}
-		if (sscanf(line, "LUT_3D_SIZE%d", &lutSize) == 1)
-		{
-			break;
-		}
-	}
-	// borgaccio
-	float* rawLut = (float*)malloc(lutSize * lutSize * lutSize * 4 * sizeof(float));
-	// lut_3d_vec rawLut(lutSize, { lutSize, {lutSize, RGBA_VEC} });
-
-	for (int b = 0; b < lutSize; b++)
-	{
-		for (int g = 0; g < lutSize; g++)
-		{
-			for (int r = 0; r < lutSize; r++)
-			{
-				while (1)
-				{
-					if (!fgets(line, sizeof(line), file))
-					{
-						fclose(file);
-						// free(rawLut);
-						return false;
-					}
-					if (line[0] <= '9' && line[0] != '#' && line[0] != '\n')
-					{
-						float red, green, blue;
-
-						if (sscanf(line, "%f%f%f", &red, &green, &blue) != 3)
-						{
-							fclose(file);
-							// free(rawLut);
-							return false;
-						}
-						LUT_ACCESS_INDEX(rawLut, b, g, r, 0, lutSize) = red;
-						LUT_ACCESS_INDEX(rawLut, b, g, r, 1, lutSize) = green;
-						LUT_ACCESS_INDEX(rawLut, b, g, r, 2, lutSize) = blue;
-						LUT_ACCESS_INDEX(rawLut, b, g, r, 3, lutSize) = 1;
-
-						break;
-					}
-				}
-			}
-		}
-	}
-	fclose(file);
-	lut->size = lutSize;
-	lut->rawLut = rawLut;
-	return true;
-}
-
-bool AddLUTs(char* folder)
-{
-	WIN32_FIND_DATAA findData;
-
-	char path[MAX_PATH];
-	strcpy(path, folder);
-	strcat(path, "\\*");
-	HANDLE hFind = FindFirstFileA(path, &findData);
-	if (hFind == INVALID_HANDLE_VALUE) return false;
-	do
-	{
-		if (!(findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-		{
-			char filePath[MAX_PATH];
-			char* fileName = findData.cFileName;
-
-			strcpy(filePath, folder);
-			strcat(filePath, "\\");
-			strcat(filePath, fileName);
-
-			luts = (lutData*)RESIZE(luts, numLuts + 1)
-			lutData* lut = &luts[numLuts];
-			if (sscanf(findData.cFileName, "%d_%d", &lut->left, &lut->top) == 2)
-			{
-				lut->isHdr = strstr(fileName, "hdr") != NULL;
-				lut->textureView = NULL;
-				if (!ParseLUT(lut, filePath))
-				{
-					LOG_ONLY_ONCE("LUT could not be parsed")
-					FindClose(hFind);
-					return false;
-				}
-				numLuts++;
-			}
-		}
-	}
-	while (FindNextFileA(hFind, &findData) != 0);
-	FindClose(hFind);
-	return true;
-}
 
 int numLutTargets;
 void** lutTargets;
@@ -1458,9 +1341,18 @@ COverlayContext_Present_t* COverlayContext_Present_real_orig = NULL;
 COverlayContext_Present_24h2_t* COverlayContext_Present_orig_24h2 = NULL;
 COverlayContext_Present_24h2_t* COverlayContext_Present_real_orig_24h2 = NULL;
 
+// telt threads die in een hook zitten, zodat ontladen daarop kan wachten
+static volatile LONG g_inHook = 0;
+struct HookGuard
+{
+	HookGuard() { InterlockedIncrement(&g_inHook); }
+	~HookGuard() { InterlockedDecrement(&g_inHook); }
+};
+
 long long COverlayContext_Present_hook_24h2(void* self, void* overlaySwapChain, unsigned int a3, rectVec* rectVec,
 	int a5, void* a6, bool a7)
 {
+	HookGuard guard;
 	if (_ReturnAddress() < (void*)COverlayContext_Present_real_orig_24h2 || isWindows11_24h2 || isWindows11_25h2)
 	{
 			LOG_ONLY_ONCE("I am inside COverlayContext::Present hook inside the main if condition")
@@ -1550,6 +1442,7 @@ long long COverlayContext_Present_hook_24h2(void* self, void* overlaySwapChain, 
 long COverlayContext_Present_hook(void* self, void* overlaySwapChain, unsigned int a3, rectVec* rectVec,
                                   unsigned int a5, bool a6)
 {
+	HookGuard guard;
 	if (_ReturnAddress() < (void*)COverlayContext_Present_real_orig)
 	{
 		LOG_ONLY_ONCE("I am inside COverlayContext::Present hook inside the main if condition")
@@ -1610,6 +1503,7 @@ COverlayContext_IsCandidateDirectFlipCompatbile_24h2_t* COverlayContext_IsCandid
 bool COverlayContext_IsCandidateDirectFlipCompatbile_hook_24h2(void* self, void* a2, void* a3, void* a4, unsigned int a5,
 	bool a6)
 {
+	HookGuard guard;
 	if (g_demuraLoaded)
 	{
 		return false;
@@ -1620,6 +1514,7 @@ bool COverlayContext_IsCandidateDirectFlipCompatbile_hook_24h2(void* self, void*
 bool COverlayContext_IsCandidateDirectFlipCompatbile_hook(void* self, void* a2, void* a3, void* a4, int a5,
                                                           unsigned int a6, bool a7, bool a8)
 {
+	HookGuard guard;
 	if (g_demuraLoaded)
 	{
 		return false;
@@ -1633,6 +1528,7 @@ COverlayContext_OverlaysEnabled_t* COverlayContext_OverlaysEnabled_orig  = NULL;
 
 bool COverlayContext_OverlaysEnabled_hook(void* self)
 {
+	HookGuard guard;
 	if (g_demuraLoaded)
 	{
 		return false;
@@ -1673,8 +1569,9 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
 				{
 					unsigned char* address = (unsigned char*)dwmcore + i;
 					if (!COverlayContext_Present_orig_24h2 && sizeof COverlayContext_Present_bytes_w11_25h2 <= moduleInfo.
-						SizeOfImage - i && !aob_match_inverse(address, COverlayContext_Present_bytes_w11_25h2,
-							sizeof COverlayContext_Present_bytes_w11_25h2))
+						SizeOfImage - i && (!aob_match_inverse(address, COverlayContext_Present_bytes_w11_25h2,
+							sizeof COverlayContext_Present_bytes_w11_25h2) || !aob_match_inverse(address,
+							COverlayContext_Present_bytes_w11_26300, sizeof COverlayContext_Present_bytes_w11_26300)))
 					{
 						COverlayContext_Present_orig_24h2 = (COverlayContext_Present_24h2_t*)address;
 						COverlayContext_Present_real_orig_24h2 = COverlayContext_Present_orig_24h2;
@@ -1917,8 +1814,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
 		{
 			*g_pOverlayTestMode = g_originalOverlayTestMode;
 		}
-		MH_Uninitialize();
+		MH_DisableHook(MH_ALL_HOOKS);
+		for (int i = 0; i < 200 && g_inHook > 0; i++) Sleep(10);	// hooguit 2 s
 		Sleep(100);
+		MH_Uninitialize();
 		UninitializeStuff();
 		break;
 	default:

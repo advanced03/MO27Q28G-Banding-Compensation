@@ -24,6 +24,7 @@ Check "serves tune page" ((Status GET "/") -eq 200)
 Check "unknown path is 404" ((Status GET "/../banding.ps1") -eq 404)
 Check "foreign origin cannot write" ((Status POST "/api/config" "http://evil.example" '{"enabled":false}') -eq 400)
 Check "own origin can write" ((Status POST "/api/config" $url '{"enabled":false}') -eq 200 -and (Get-Content $tmp) -contains "enabled=0")
+Check "reports whether a previous mask exists" ((Status GET "/api/mask/restore") -eq 200)
 Check "wrong mask size is refused" ((Status POST "/api/mask" $url "abc") -eq 400)
 Check "finish stops the server" ((Status POST "/api/finish" $url) -eq 200 -and (Wait-Job $job -Timeout 10))
 Remove-Job $job -Force; Remove-Item $tmp

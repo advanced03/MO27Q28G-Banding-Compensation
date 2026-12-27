@@ -2,7 +2,7 @@
 <style>
 body{background:#111;color:#ccc;font:15px/1.6 "Segoe UI",sans-serif;max-width:960px;margin:32px auto;padding:0 24px}
 button,a.b{font:inherit;color:#eee;background:#222;border:1px solid #707070;border-radius:6px;padding:8px 16px;margin:4px 8px 4px 0;cursor:pointer;text-decoration:none}
-canvas{max-width:100%;display:block;margin:12px 0;cursor:crosshair;touch-action:none}
+canvas[hidden]{display:none}canvas{max-width:100%;display:block;margin:12px 0;cursor:crosshair;touch-action:none}
 #steps{display:flex;gap:16px;padding:0;list-style:none;color:#999}#steps .on{color:#fff;font-weight:600}
 </style></head><body>
 <h2>New mask</h2>
@@ -10,7 +10,7 @@ canvas{max-width:100%;display:block;margin:12px 0;cursor:crosshair;touch-action:
 <p id="mode" aria-live="polite"></p>
 <p><label><input type="checkbox" id="refine"> <b>Refine current mask</b> (photograph with the correction on)</label></p>
 <p id="refinehelp" hidden>Start the correction (menu 3) and tune the strength first. Use the same grey level as before. In the grey screen, Ctrl+Alt+Shift+F12 must visibly change the picture; leave the correction on.</p>
-<p>1. <a class="b" href="/banding_test.html" target="_blank">Open grey screen</a> press <b>4</b>, maximize the window (no F11), press <b>I</b>. Take 9 to 11 photos in a dark room, from different positions, whole screen in view.</p>
+<p>1. <a class="b" href="/banding_test.html" target="_blank">Open grey screen</a> press <b>4</b>, maximize the window (no F11), press <b>I</b> (hides the text and the mouse cursor). Take 9 to 11 photos in a dark room, from different positions, whole screen in view.</p>
 <details open><summary><b>How to take good photos</b></summary><ul>
 <li>Set refresh rate, HDR and brightness as you normally use them. Let the monitor be on for 30 minutes.</li>
 <li>Dark room: lights off, curtains closed, no reflections in the screen.</li>
@@ -21,10 +21,12 @@ canvas{max-width:100%;display:block;margin:12px 0;cursor:crosshair;touch-action:
 </ul></details>
 <p>2. <input type="file" id="files" accept="image/jpeg,image/png" multiple></p>
 <div id="pick" hidden><p><b id="count"></b> Click the screen corners: top left, top right, bottom right, bottom left.</p>
-<canvas id="cv"></canvas><p>Drag a point to adjust it.</p><button id="next">Next</button><button id="redo">Redo corners</button><button id="skip">Skip photo</button></div>
+<canvas id="cv" tabindex="0" aria-label="Screen corners. Keys 1 to 4 select a corner, arrows move it, Shift moves faster, Enter continues."></canvas><p>Drag a point, or press 1-4 and use the arrow keys (Shift = faster, Enter = next).</p><button id="next">Next</button><button id="redo">Redo corners</button><button id="skip">Skip photo</button></div>
 <p id="status" aria-live="polite"></p>
+<p id="quality"></p>
+<p id="beforelabel" hidden>Before (current mask), after (new mask):</p><canvas id="before" hidden></canvas>
 <p id="tunelink" hidden><a class="b" href="/tune.html">Tune strength now</a></p><canvas id="preview" hidden></canvas>
-<button id="install" hidden>Install mask</button><button id="restore">Restore previous mask</button><button id="done">Finish</button>
+<button id="install" hidden>Install mask</button><button id="restore" hidden>Restore previous mask</button><button id="done">Close</button>
 <script>
 //CORE
 const W=640,H=360,SW=2560,SH=1440;
@@ -60,7 +62,7 @@ function makeMask(P){let f=new Float32Array(SW*SH);
  return f;}
 //UI
 const $=id=>document.getElementById(id),cv=$('cv'),g=cv.getContext('2d',{willReadFrequently:true});
-let files=[],idx=0,img,pts=[],shots=[],mask;
+let files=[],idx=0,img,pts=[],shots=[],used=[],mask;
 const say=t=>$('status').textContent=t;
 async function post(url,body){const r=await fetch(url,{method:'POST',body});if(!r.ok)throw new Error(await r.text());}
 // raw = alleen de foto, voor de berekening; anders opgelicht met genummerde punten en een loep
@@ -72,6 +74,8 @@ function draw(raw,zoom){cv.width=img.width>2000?2000:img.width;cv.height=Math.ro
  if(zoom){const[x,y]=zoom,r=110*u,ox=x<cv.width/2?cv.width-2*r-10:10;
   g.filter='brightness(2.5)';g.drawImage(img,(x-r/4)*img.width/cv.width,(y-r/4)*img.height/cv.height,r/2*img.width/cv.width,r/2*img.height/cv.height,ox,10,2*r,2*r);g.filter='none';
   g.strokeRect(ox,10,2*r,2*r);g.beginPath();g.moveTo(ox+r-12*u,10+r);g.lineTo(ox+r+12*u,10+r);g.moveTo(ox+r,10+r-12*u);g.lineTo(ox+r,10+r+12*u);g.stroke();}}
+const show=(p,m)=>{p.width=W;p.height=H;const c=p.getContext('2d'),o=c.createImageData(W,H);
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){const v=128+m[y*4*SW+x*4]*640,i=(y*W+x)*4;o.data[i]=o.data[i+1]=o.data[i+2]=v;o.data[i+3]=255;}c.putImageData(o,0,0);};
 const step=n=>[...$('steps').children].forEach((li,i)=>li.classList.toggle('on',i===n));
 // eerste schatting van de hoeken: uiterste punten van het lichte vlak
 function guess(){const d=g.getImageData(0,0,cv.width,cv.height).data,l=[];for(let i=0;i<d.length;i+=64)l.push(d[i+1]);l.sort((a,b)=>a-b);
@@ -97,14 +101,15 @@ async function compute(){$('pick').hidden=true;step(2);if(shots.length<6)return 
  const r=corr(profile(estimate(shots.filter((_,i)=>i%2))),profile(estimate(shots.filter((_,i)=>!(i%2)))));
  const refine=$('refine').checked;
  if(!(r>=(refine?.5:.7)))return say(refine?`Leftover pattern is mostly noise (${(r*100|0)}%). Nothing reliable to add.`:`Photos do not agree (${(r*100|0)}%). Retake them; no mask was made.`);
- mask=makeMask(estimate(shots));
+ const all=estimate(shots),ref=profile(all);
+ $('quality').textContent='Match per photo: '+shots.map((s,i)=>{const c=corr(profile(sub(s,poly(sub(s,all)))),ref);return`${used[i]} ${Math.round(c*100)}%${c<.5?' (retake)':''}`;}).join(', ');
+ mask=makeMask(all);
  if(refine){const res=await fetch('/api/mask');if(!res.ok)return say('Could not read the current mask.');
   const old=new Float32Array(await res.arrayBuffer());
+  show($('before'),old);$('before').hidden=$('beforelabel').hidden=false;
   for(let i=0;i<mask.length;i++)mask[i]=Math.min(.4,Math.max(-.4,old[i]+.5*mask[i]));}
- const p=$('preview');p.width=W;p.height=H;p.hidden=false;const c=p.getContext('2d'),o=c.createImageData(W,H);
- for(let y=0;y<H;y++)for(let x=0;x<W;x++){const v=128+mask[y*4*SW+x*4]*640,i=(y*W+x)*4;o.data[i]=o.data[i+1]=o.data[i+2]=v;o.data[i+3]=255;}
- c.putImageData(o,0,0);step(3);say(`Photos agree ${(r*100|0)}%. You should see mainly vertical bands.`);$('install').hidden=false;}
-$('files').onchange=e=>{files=[...e.target.files];idx=0;shots=[];$('pick').hidden=false;$('install').hidden=true;$('preview').hidden=true;say('');load();};
+ show($('preview'),mask);$('preview').hidden=false;step(3);say(`Photos agree ${(r*100|0)}%. You should see mainly vertical bands.`);$('install').hidden=false;}
+$('files').onchange=e=>{files=[...e.target.files];idx=0;shots=[];used=[];$('quality').textContent='';$('before').hidden=$('beforelabel').hidden=true;$('pick').hidden=false;$('install').hidden=true;$('preview').hidden=true;say('');load();};
 // klikken zet een punt, slepen verplaatst het
 let drag=-1;
 const at=e=>{const k=cv.width/cv.getBoundingClientRect().width;return[e.offsetX*k,e.offsetY*k];};
@@ -112,10 +117,23 @@ cv.onpointerdown=e=>{const p=at(e),near=pts.findIndex(q=>Math.hypot(q[0]-p[0],q[
  if(near>=0)drag=near;else if(pts.length<4)drag=pts.push(p)-1;else return;cv.setPointerCapture(e.pointerId);pts[drag]=p;draw(false,p);};
 cv.onpointermove=e=>{if(drag<0)return;pts[drag]=at(e);draw(false,pts[drag]);};
 cv.onpointerup=cv.onpointercancel=()=>{drag=-1;draw();};
+// hoeken ook met het toetsenbord
+let sel=0;
+cv.onkeydown=e=>{
+ if(e.key==='Enter')return $('next').click();
+ const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+ if('1234'.includes(e.key))sel=+e.key-1;else if(!d)return;
+ e.preventDefault();
+ while(pts.length<=sel)pts.push([cv.width/2,cv.height/2]);
+ if(d){const n=e.shiftKey?10:1;pts[sel]=[pts[sel][0]+d[0]*n,pts[sel][1]+d[1]*n];}
+ draw(false,pts[sel]);};
+// "Restore" alleen tonen als er iets te herstellen is
+const checkPrevious=()=>fetch('/api/mask/restore').then(r=>r.json()).then(j=>{$('restore').hidden=!j.exists;}).catch(()=>{});
+checkPrevious();
 $('redo').onclick=()=>{pts=[];draw();};
 $('skip').onclick=()=>{idx++;load();};
-$('next').onclick=()=>{if(pts.length!==4)return say('Click 4 corners first.');say('');shots.push(rectify());idx++;load();};
-$('install').onclick=async()=>{try{await post('/api/mask',mask);await post('/api/config',JSON.stringify({enabled:true}));$('tunelink').hidden=false;say('Mask installed.');}catch(e){say(e.message);}};
+$('next').onclick=()=>{if(pts.length!==4)return say('Click 4 corners first.');say('');shots.push(rectify());used.push(`#${idx+1}`);idx++;load();};
+$('install').onclick=async()=>{try{await post('/api/mask',mask);await post('/api/config',JSON.stringify({enabled:true}));$('tunelink').hidden=false;$('done').textContent='Finish';checkPrevious();say('Mask installed.');}catch(e){say(e.message);}};
 $('restore').onclick=async()=>{try{await post('/api/mask/restore');say('Previous mask restored.');}catch(e){say(e.message);}};
 $('done').onclick=async()=>{await post('/api/config',JSON.stringify({enabled:true}));await post('/api/finish');document.body.textContent='You can close this tab.';window.close();};
 // nieuw masker: correctie uit tijdens het fotograferen; verfijnen: correctie aan
