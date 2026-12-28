@@ -43,7 +43,11 @@ function Get-Dwm {
   Get-Process dwm | Where-Object SessionId -eq $s | Select-Object -First 1
 }
 function Get-Loaded { (Get-Dwm).Modules | Where-Object ModuleName -eq "dwm_demura.dll" }
-function Get-Boot { (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString("s") }
+# de opstarttijd verandert niet tijdens dit proces, dus maar een keer aan WMI vragen
+function Get-Boot {
+  if (-not $script:boot) { $script:boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString("s") }
+  $script:boot
+}
 
 function Invoke-Remote([IntPtr]$h, [string]$fn, [IntPtr]$arg) {
   $f = [W]::GetProcAddress([W]::GetModuleHandleW("kernel32.dll"), $fn)
@@ -54,12 +58,12 @@ function Invoke-Remote([IntPtr]$h, [string]$fn, [IntPtr]$arg) {
 
 function Add-Dll([switch]$untested) {
   if (Test-Path "$dest\lockout.txt") { Write-Host "Blocked after a DWM crash (use Clear crash lockout)."; return }
+  if (Get-Loaded) { return }   # de watcher komt hier elke 2 s: dan niets hashen
   $hash = (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash
   if (-not $untested -and @(Get-Content "$dest\trusted.txt" -ErrorAction SilentlyContinue) -notcontains $hash) {
     Write-Host "This dwmcore.dll has not been tested yet. Run the test first."; return }
   if (-not $untested -and -not (Test-DllApproved)) { Write-Host "The installed DLL is not the one that passed the colour test."; return }
   $p = Get-Dwm
-  if (Get-Loaded) { return }
   $h = [W]::OpenProcess(0x43A, $false, $p.Id)
   if ($h -eq [IntPtr]::Zero) { throw "OpenProcess(dwm) failed" }
   $bytes = [Text.Encoding]::Unicode.GetBytes("$dll`0")
@@ -211,7 +215,7 @@ function Watch {
 }
 
 function Read-Cfg($file) {
-  $o = @{ enabled = $true; sdr_white_nits = 80.0; curve = @(); path = $file; mask_width = 2560; mask_height = 1440 }
+  $o = @{ enabled = $true; sdr_white_nits = 80.0; curve = @(); mask_width = 2560; mask_height = 1440 }
   foreach ($l in Get-Content $file) {
     if ($l -match "^(mask_width|mask_height)=(\d+)") { $o[$Matches[1]] = [int]$Matches[2] }
     if ($l -match "^enabled=(.*)") { $o.enabled = $Matches[1].Trim() -ne "0" }
@@ -377,8 +381,8 @@ function Invoke-Action($name) {
 # ---- terminal UI ----------------------------------------------------------------------------
 $FontSize = 22   # lettergrootte in pixels
 $Esc = [char]27
-$Rgb = @{ White = "255;255;255"; Gray = "200;200;200"; Black = "0;0;0"; Red = "255;0;0"; Green = "0;225;0"
-          Blue = "0;0;255"; Yellow = "255;215;0"; Cyan = "0;200;255"; DarkCyan = "0;200;255" }
+$Rgb = @{ White = "255;255;255"; Black = "0;0;0"; Red = "255;0;0"; Green = "0;225;0"
+          Blue = "0;0;255"; Yellow = "255;215;0"; Cyan = "0;200;255" }
 
 function Paint($text, $fg = "White", $bg = "") {
   $s = "$($Esc)[38;2;$($Rgb[$fg])m"
