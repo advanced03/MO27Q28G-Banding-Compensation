@@ -399,29 +399,6 @@ function Initialize-Console {
   try { [Console]::BackgroundColor = "Black"; [Console]::SetWindowSize(64, 32); Clear-Host } catch {}
 }
 
-# bewegende lichtstreep onder de titel
-function Show-Shimmer([int]$frame) {
-  $width = 44; $pos = $frame % ($width + 16) - 8
-  $line = ""
-  for ($i = 0; $i -lt $width; $i++) {
-    $d = [Math]::Abs($i - $pos)
-    $c = if ($d -le 1) { "White" } elseif ($d -le 4) { "Cyan" } else { "Blue" }
-    $line += Paint ([string][char]0x2580) $c
-  }
-  [Console]::SetCursorPosition(0, 2); Write-Host "   $line" -NoNewline
-}
-
-function Show-Intro {
-  Clear-Host
-  $title = "   WOLED BANDING COMPENSATION"
-  for ($i = 1; $i -le $title.Length; $i++) {
-    [Console]::SetCursorPosition(0, 1)
-    Write-Host ((Paint $title.Substring(0, $i) "White") + (Bar 1)) -NoNewline
-    Start-Sleep -Milliseconds 14
-  }
-  for ($i = 0; $i -lt 60; $i += 3) { Show-Shimmer $i; Start-Sleep -Milliseconds 16 }
-}
-
 function Wait-Spin($label, [scriptblock]$until, [int]$seconds) {
   $end = (Get-Date).AddSeconds($seconds); $i = 0
   while ((Get-Date) -lt $end -and -not (& $until)) {
@@ -442,12 +419,11 @@ function Show-Result($ok, $text) {
   Write-Host (Paint $text "White")
 }
 
-function Read-Key([int]$seconds = 0, [string]$label = "", [scriptblock]$idle = $null) {
+function Read-Key([int]$seconds = 0, [string]$label = "") {
   while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
-  $end = (Get-Date).AddSeconds($seconds); $frame = 0
+  $end = (Get-Date).AddSeconds($seconds)
   while ($seconds -eq 0 -or (Get-Date) -lt $end) {
     if ([Console]::KeyAvailable) { if ($label) { Write-Host "" }; return [Console]::ReadKey($true) }
-    if ($idle) { & $idle $frame; $frame += 2 }
     if ($label -and $seconds) {
       $left = [Math]::Max(0, ($end - (Get-Date)).TotalSeconds)
       $n = [int][Math]::Ceiling(20 * $left / $seconds)
@@ -546,7 +522,6 @@ function Show-Screen($s, $sel, $next) {
   Line
   Line ("   " + (Paint "WOLED BANDING COMPENSATION" "White") + "   " + (Paint " TANDEM WOLED " "Black" "Cyan"))
   Line
-  Line
   foreach ($p in @(@("Correction",$s.loaded,"  ON  ","  OFF "), @("Autostart",$s.auto,"  ON  ","  OFF "))) {
     $pill = if ($p[1]) { Paint $p[2] "Black" "Green" } else { Paint $p[3] "White" "Red" }
     Line ("   " + (Paint ("{0,-14}" -f $p[0]) "White") + $pill)
@@ -567,7 +542,6 @@ function Show-Screen($s, $sel, $next) {
 
 function Show-Menu {
   $Host.UI.RawUI.WindowTitle = "WOLED Banding Compensation"
-  Show-Intro
   $sel = -1
   while ($true) {
     $s = Get-State; $next = Get-Next $s
@@ -576,7 +550,7 @@ function Show-Menu {
     Clear-Host; [Console]::CursorVisible = $false
     while ($null -eq $run) {
       Show-Screen $s $sel $next
-      $k = Read-Key -idle { param($frame) Show-Shimmer $frame }
+      $k = Read-Key
       switch ("$($k.Key)") {
         "UpArrow"   { $sel = ($sel + $items.Count - 1) % $items.Count }
         "DownArrow" { $sel = ($sel + 1) % $items.Count }
