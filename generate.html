@@ -10,7 +10,7 @@ canvas[hidden]{display:none}canvas{max-width:100%;display:block;margin:12px 0;cu
 <p id="mode" aria-live="polite"></p>
 <p><label><input type="checkbox" id="refine"> <b>Refine current mask</b> (photograph with the correction on)</label></p>
 <p id="refinehelp" hidden>Start the correction (menu 3) and tune the strength first. Use the same grey level as before. In the grey screen, Ctrl+Alt+Shift+F12 must visibly change the picture; leave the correction on.</p>
-<p>1. <a class="b" href="/banding_test.html" target="_blank">Open grey screen</a> press <b>4</b>, maximize the window (no F11), press <b>I</b> (hides the text and the mouse cursor). Take 9 to 11 photos in a dark room, from different positions, whole screen in view.</p>
+<p>1. <a class="b" href="/banding_test.html" target="_blank">Open grey screen</a> maximize the window (no F11), press <b>I</b> (hides the text and the mouse cursor). Take 9 to 11 photos in a dark room, from different positions, whole screen in view.</p>
 <details open><summary><b>How to take good photos</b></summary><ul>
 <li>Set refresh rate, HDR and brightness as you normally use them. Let the monitor be on for 30 minutes.</li>
 <li>Dark room: lights off, curtains closed, no reflections in the screen.</li>
@@ -69,8 +69,9 @@ const $=id=>document.getElementById(id),cv=$('cv'),g=cv.getContext('2d',{willRea
 let files=[],idx=0,img,pts=[],shots=[],used=[],mask;
 const say=t=>$('status').textContent=t;
 // maskerformaat = resolutie van het scherm, door banding.ps1 in de config gezet
-const ready=fetch('/api/config').then(r=>r.json()).then(c=>{setSize(c.mask_width,c.mask_height);document.querySelector('h2').textContent=`New mask (${SW}\u00d7${SH})`;});
-async function post(url,body){const r=await fetch(url,{method:'POST',body});if(!r.ok)throw new Error(await r.text());}
+const ready=fetch('/api/config').then(r=>{if(!r.ok)throw new Error(`Server error ${r.status}`);return r.json();}).then(c=>{setSize(c.mask_width,c.mask_height);document.querySelector('h2').textContent=`New mask (${SW}\u00d7${SH})`;});
+async function post(url,body){const r=await fetch(url,{method:'POST',body});if(!r.ok)throw new Error(await r.text()||`Server error ${r.status}`);}
+const lost=e=>say(`Something went wrong: ${e.message}. Is the tuning server still running? Reopen this page from the menu.`);
 // raw = alleen de foto, voor de berekening; anders opgelicht met genummerde punten en een loep
 function draw(raw,zoom){cv.width=img.width>2000?2000:img.width;cv.height=Math.round(img.height*cv.width/img.width);
  g.filter=raw?'none':'brightness(2.5)';g.drawImage(img,0,0,cv.width,cv.height);g.filter='none';if(raw)return;
@@ -89,7 +90,8 @@ function guess(){const d=g.getImageData(0,0,cv.width,cv.height).data,l=[];for(le
  for(let y=0;y<cv.height;y+=4)for(let x=0;x<cv.width;x+=4){if(d[(y*cv.width+x)*4+1]<=th)continue;
   [x+y,y-x,-x-y,x-y].forEach((v,k)=>{if(v<best[k]){best[k]=v;c[k]=[x,y];}});}
  return c.filter(Boolean).length===4?c:[];}
-async function load(){if(idx>=files.length)return compute();step(1);img=await createImageBitmap(files[idx]);pts=[];draw(true);pts=guess();draw();
+async function load(){if(idx>=files.length)return compute().catch(lost);step(1);
+ try{img=await createImageBitmap(files[idx]);}catch{say(`Cannot read ${files[idx].name}, skipped. Use JPG or PNG.`);idx++;return load();}pts=[];draw(true);pts=guess();draw();
  $('count').textContent=`Photo ${idx+1}/${files.length}.`;}
 function rectify(){ // homografie: schermvlak (0..1) naar foto
  draw(true);
@@ -116,7 +118,7 @@ async function compute(){$('pick').hidden=true;step(2);if(shots.length<6)return 
   show($('before'),old);$('before').hidden=$('beforelabel').hidden=false;
   for(let i=0;i<mask.length;i++)mask[i]=Math.min(.4,Math.max(-.4,old[i]+.5*mask[i]));}
  show($('preview'),mask);$('preview').hidden=false;step(3);say(`Photos agree ${(r*100|0)}%. You should see mainly vertical bands.`);$('install').hidden=false;}
-$('files').onchange=async e=>{await ready;files=[...e.target.files];idx=0;shots=[];used=[];$('quality').textContent='';$('before').hidden=$('beforelabel').hidden=true;$('pick').hidden=false;$('install').hidden=true;$('preview').hidden=true;say('');load();};
+$('files').onchange=async e=>{try{await ready;}catch(err){return lost(err);}files=[...e.target.files];idx=0;shots=[];used=[];$('quality').textContent='';$('before').hidden=$('beforelabel').hidden=true;$('pick').hidden=false;$('install').hidden=true;$('preview').hidden=true;say('');load();};
 // klikken zet een punt, slepen verplaatst het
 let drag=-1;
 const at=e=>{const k=cv.width/cv.getBoundingClientRect().width;return[e.offsetX*k,e.offsetY*k];};
@@ -142,9 +144,9 @@ $('skip').onclick=()=>{idx++;load();};
 $('next').onclick=()=>{if(pts.length!==4)return say('Click 4 corners first.');say('');shots.push(rectify());used.push(`#${idx+1}`);idx++;load();};
 $('install').onclick=async()=>{try{await post('/api/mask',mask);await post('/api/config',JSON.stringify({enabled:true}));$('tunelink').hidden=false;$('done').textContent='Finish';checkPrevious();say('Mask installed.');}catch(e){say(e.message);}};
 $('restore').onclick=async()=>{try{await post('/api/mask/restore');say('Previous mask restored.');}catch(e){say(e.message);}};
-$('done').onclick=async()=>{await post('/api/config',JSON.stringify({enabled:true}));await post('/api/finish');document.body.textContent='You can close this tab.';window.close();};
+$('done').onclick=async()=>{try{await post('/api/config',JSON.stringify({enabled:true}));await post('/api/finish');document.body.textContent='You can close this tab.';window.close();}catch(e){lost(e);}};
 // nieuw masker: correctie uit tijdens het fotograferen; verfijnen: correctie aan
-const setMode=()=>{const on=$('refine').checked;$('refinehelp').hidden=!on;post('/api/config',JSON.stringify({enabled:on}));
+const setMode=()=>{const on=$('refine').checked;$('refinehelp').hidden=!on;post('/api/config',JSON.stringify({enabled:on})).catch(lost);
  $('install').hidden=true;$('preview').hidden=true;$('pick').hidden=true;$('tunelink').hidden=true;$('files').value='';say('');step(0);
  $('mode').textContent=on?'Correction is ON while you photograph.':'Correction is OFF while you photograph.';};
 $('refine').onchange=setMode;setMode();

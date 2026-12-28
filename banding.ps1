@@ -25,8 +25,6 @@ public static class W {
  [DllImport("kernel32")] public static extern IntPtr GetStdHandle(int n);
  [DllImport("kernel32")] public static extern bool GetConsoleMode(IntPtr h, out uint m);
  [DllImport("kernel32")] public static extern bool SetConsoleMode(IntPtr h, uint m);
- [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct Font { public uint Size; public uint Index; public short X; public short Y; public int Family; public int Weight; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string Face; }
- [DllImport("kernel32", CharSet=CharSet.Unicode)] public static extern bool SetCurrentConsoleFontEx(IntPtr h, bool max, ref Font f);
  [DllImport("user32")] public static extern IntPtr GetDC(IntPtr w);
  [DllImport("user32")] public static extern int ReleaseDC(IntPtr w, IntPtr dc);
  [DllImport("gdi32")] public static extern int GetDeviceCaps(IntPtr dc, int i);
@@ -53,35 +51,58 @@ function Invoke-Remote([IntPtr]$h, [string]$fn, [IntPtr]$arg) {
   $f = [W]::GetProcAddress([W]::GetModuleHandleW("kernel32.dll"), $fn)
   $t = [W]::CreateRemoteThread($h, 0, 0, $f, $arg, 0, 0)
   if ($t -eq [IntPtr]::Zero) { throw "CreateRemoteThread failed" }
-  [void][W]::WaitForSingleObject($t, 10000); [void][W]::CloseHandle($t)
+  $r = [W]::WaitForSingleObject($t, 10000); [void][W]::CloseHandle($t)
+  # loopt de thread nog, dan mag de aanroeper het geheugen niet vrijgeven
+  if ($r -ne 0) { throw "DWM did not answer in time" }
 }
 
+# Fouten van verborgen processen en het menu bewaren; -once voorkomt herhaalde regels
+function Write-Log($msg, [switch]$once) {
+  if ($once -and $msg -eq $script:lastLog) { return }
+  $script:lastLog = $msg
+  $file = if (Test-Path $dest) { Join-Path $dest "watcher.log" } else { Join-Path $here "error.log" }
+  try {
+    if ((Test-Path $file) -and (Get-Item $file).Length -gt 1MB) { Remove-Item $file }
+    Add-Content $file "$((Get-Date).ToString('s')) $msg"
+  } catch {}
+}
+function Deny($msg) { Write-Host $msg; Write-Log $msg -once }
+
 function Add-Dll([switch]$untested) {
-  if (Test-Path "$dest\lockout.txt") { Write-Host "Blocked after a DWM crash (use Clear crash lockout)."; return }
+  if (Test-Path "$dest\lockout.txt") { Deny "Blocked after a DWM crash (use Clear crash lockout)."; return }
   if (Get-Loaded) { return }   # de watcher komt hier elke 2 s: dan niets hashen
+  if (-not $untested -and $script:refused -ge 3) { return }
   $hash = (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash
   if (-not $untested -and @(Get-Content "$dest\trusted.txt" -ErrorAction SilentlyContinue) -notcontains $hash) {
-    Write-Host "This dwmcore.dll has not been tested yet. Run the test first."; return }
-  if (-not $untested -and -not (Test-DllApproved)) { Write-Host "The installed DLL is not the one that passed the colour test."; return }
+    Deny "This dwmcore.dll has not been tested yet. Run the test first."; return }
+  if (-not $untested -and -not (Test-DllApproved)) { Deny "The installed DLL is not the one that passed the colour test."; return }
   $p = Get-Dwm
   $h = [W]::OpenProcess(0x43A, $false, $p.Id)
   if ($h -eq [IntPtr]::Zero) { throw "OpenProcess(dwm) failed" }
-  $bytes = [Text.Encoding]::Unicode.GetBytes("$dll`0")
-  $mem = [W]::VirtualAllocEx($h, 0, $bytes.Length, 0x3000, 4)
-  [void][W]::WriteProcessMemory($h, $mem, $bytes, $bytes.Length, 0)
-  "$($p.Id)|$(Get-Boot)" | Set-Content "$dest\injected.txt"
-  Invoke-Remote $h "LoadLibraryW" $mem
-  [void][W]::VirtualFreeEx($h, $mem, 0, 0x8000); [void][W]::CloseHandle($h)
-  if (Get-Loaded) { Write-Host "Loaded into DWM" }
-  else { Remove-Item "$dest\injected.txt"; Write-Host "The DLL refused to load, see $dest\dwm_demura.log" }
+  try {
+    $bytes = [Text.Encoding]::Unicode.GetBytes("$dll`0")
+    $mem = [W]::VirtualAllocEx($h, 0, $bytes.Length, 0x3000, 4)
+    if ($mem -eq [IntPtr]::Zero) { throw "Could not allocate memory in DWM" }
+    if (-not [W]::WriteProcessMemory($h, $mem, $bytes, $bytes.Length, 0)) { throw "Could not write into DWM" }
+    "$($p.Id)|$(Get-Boot)" | Set-Content "$dest\injected.txt"
+    Invoke-Remote $h "LoadLibraryW" $mem
+    [void][W]::VirtualFreeEx($h, $mem, 0, 0x8000)
+  } finally { [void][W]::CloseHandle($h) }
+  if (Get-Loaded) { $script:refused = 0; Write-Host "Loaded into DWM" }
+  else {
+    $script:refused++
+    Remove-Item "$dest\injected.txt"
+    Deny "The DLL refused to load, see $dest\dwm_demura.log"
+    if ($script:refused -eq 3) { Write-Log "Giving up after 3 attempts. Choose Start to try again." }
+  }
 }
 
 function Remove-Dll {
   $m = Get-Loaded
   if ($m) {
     $h = [W]::OpenProcess(0x43A, $false, (Get-Dwm).Id)
-    Invoke-Remote $h "FreeLibrary" $m.BaseAddress
-    [void][W]::CloseHandle($h)
+    if ($h -eq [IntPtr]::Zero) { throw "OpenProcess(dwm) failed" }
+    try { Invoke-Remote $h "FreeLibrary" $m.BaseAddress } finally { [void][W]::CloseHandle($h) }
   }
   if (-not (Get-Loaded)) { Remove-Item "$dest\injected.txt" -ErrorAction SilentlyContinue }
 }
@@ -164,7 +185,9 @@ function Set-Key($key, $val) {
 # Geeft "lock" bij de derde DWM-herstart binnen 10 minuten, anders "retry"
 function Register-Crash($file, [datetime]$now = (Get-Date)) {
   Add-Content $file $now.ToString("s")
-  $recent = @(Get-Content $file | Where-Object { [datetime]$_ -gt $now.AddMinutes(-10) })
+  # beschadigde regels overslaan, anders loopt de crashbeveiliging vast
+  $recent = @(Get-Content $file | Where-Object { $t = [datetime]::MinValue; [datetime]::TryParse($_, [ref]$t) -and $t -gt $now.AddMinutes(-10) })
+  Set-Content $file $recent
   if ($recent.Count -ge 3) { "lock" } else { "retry" }
 }
 
@@ -208,7 +231,7 @@ function Watch {
         [void][W]::SetWindowPos($hw, [IntPtr](-1), $b.Right - 1, $b.Bottom - 1, 1, 1, 0x50)
       } else { [void][W]::ShowWindow($hw, 0) }
     } catch {
-      Add-Content "$dest\watcher.log" "$((Get-Date).ToString('s')) $_"
+      Write-Log "watcher: $_" -once
       Start-Sleep -Seconds 2
     }
   }
@@ -265,7 +288,8 @@ function Tune($page = "") {
           Copy-Item "$dest\mask.prev" "$dest\mask.new" -Force
         }
         Move-Item "$dest\mask.new" "$dest\mask.f32" -Force
-        Copy-Item "$dest\mask.f32" "$here\demura\mask.user.f32" -Force   # persoonlijke kopie, niet in Git
+        # persoonlijke kopie, niet in Git; het masker is dan al geinstalleerd
+        try { Copy-Item "$dest\mask.f32" "$here\demura\mask.user.f32" -Force } catch { Write-Log "personal mask copy: $_" }
       } elseif ($rq.Url.AbsolutePath -eq "/api/config") {
         if ($rq.HttpMethod -eq "POST") {
           if ($rq.Headers["Origin"] -ne "http://localhost:8766") { throw "unexpected origin" }
@@ -281,9 +305,14 @@ function Tune($page = "") {
       } elseif ($rq.Url.AbsolutePath -in "/", "/tune.html", "/generate.html", "/banding_test.html") {
         $type = "text/html; charset=utf-8"; $body = [IO.File]::ReadAllText("$here/" + $(if ($rq.Url.AbsolutePath -eq "/") { "tune.html" } else { $rq.Url.AbsolutePath.TrimStart("/") }))
       } else { $rs.StatusCode = 404 }
-    } catch { $rs.StatusCode = 400; Write-Host $_ }
+    } catch {
+      $rs.StatusCode = 400; $bin = $null; $type = "text/plain; charset=utf-8"; $body = $_.Exception.Message
+      Write-Log "server: $_"
+    }
     if ($bin) { $b = $bin } else { $b = [Text.Encoding]::UTF8.GetBytes($body) }
-    $rs.ContentType = $type; $rs.OutputStream.Write($b, 0, $b.Length); $rs.Close()
+    # een afgebroken verbinding mag de server niet stoppen
+    try { $rs.ContentType = $type; $rs.OutputStream.Write($b, 0, $b.Length); $rs.Close() }
+    catch { Write-Log "server: $_"; $rs.Abort() }
     if ($done) { break }
   }
   $srv.Stop()
@@ -298,8 +327,11 @@ function Test-Watcher {
 function Stop-Demura {
   Set-Content "$dest\stop.flag" 1
   Wait-Spin "Stopping" { -not (Test-Watcher) } 10
+  # stop.flag blijft staan, zodat een trage watcher alsnog stopt
+  if (Test-Watcher) { throw "The background watcher did not stop. Try again or reboot." }
   Remove-Dll
   Remove-Item "$dest\stop.flag" -ErrorAction SilentlyContinue
+  if (Get-Loaded) { throw "The DLL is still loaded in DWM. Reboot to remove it." }
 }
 
 function Uninstall {
@@ -309,7 +341,6 @@ function Uninstall {
   if (Get-ScheduledTask $task -ErrorAction SilentlyContinue) { Unregister-ScheduledTask $task -Confirm:$false; "Removed autostart task" }
   if (Test-Path $dest) {
     Stop-Demura
-    if (Get-Loaded) { Say "The DLL is still loaded. Reboot and run Uninstall again." Yellow; return }
     Remove-Item $dest -Recurse -Force; "Removed $dest"
   }
   $p = "$env:SystemRoot\Temp\dwm_lut_log_path.txt"
@@ -379,7 +410,6 @@ function Invoke-Action($name) {
 }
 
 # ---- terminal UI ----------------------------------------------------------------------------
-$FontSize = 22   # lettergrootte in pixels
 $Esc = [char]27
 $Rgb = @{ White = "255;255;255"; Black = "0;0;0"; Red = "255;0;0"; Green = "0;225;0"
           Blue = "0;0;255"; Yellow = "255;215;0"; Cyan = "0;200;255" }
@@ -399,11 +429,7 @@ function Initialize-Console {
   # QuickEdit uit: een klik in het venster pauzeert anders het script tot je op Enter drukt
   $in = [W]::GetStdHandle(-10); $mode = [uint32]0
   if ([W]::GetConsoleMode($in, [ref]$mode)) { [void][W]::SetConsoleMode($in, (($mode -band (-bnot 0x40)) -bor 0x80)) }
-  $f = New-Object W+Font
-  $f.Size = [Runtime.InteropServices.Marshal]::SizeOf($f)
-  $f.Y = $FontSize; $f.Family = 54; $f.Weight = 400; $f.Face = "Consolas"
-  [void][W]::SetCurrentConsoleFontEx($h, $false, [ref]$f)
-  try { [Console]::BackgroundColor = "Black"; [Console]::SetWindowSize(64, 32); Clear-Host } catch {}
+  try { [Console]::BackgroundColor = "Black"; Clear-Host } catch {}
 }
 
 function Wait-Spin($label, [scriptblock]$until, [int]$seconds) {
@@ -484,7 +510,12 @@ function Test-Hook {
     Say "Did the blocks swap colours? [Y/N]  (not sure = N)" Yellow
     do { $k = Read-Key 30 "No answer counts as 'no'" } while ($k -and "$($k.Key)" -notin "Y","N")
     $ok = $k -and "$($k.Key)" -eq "Y"
-  } finally { Set-Key "debug_swap_red_blue" 0; Remove-Dll; Remove-Item "$dest\test.id" -ErrorAction SilentlyContinue }
+  } finally {
+    Set-Key "debug_swap_red_blue" 0
+    # test.id blijft bij een fout staan, dan probeert de bewaker het nog eens
+    try { Remove-Dll; if (-not (Get-Loaded)) { Remove-Item "$dest\test.id" -ErrorAction SilentlyContinue } }
+    catch { Write-Log "colour test cleanup: $_" }
+  }
   if (-not $ok) { throw "Test not passed. Do not start; check $dest\dwm_demura.log" }
   New-Item -ItemType Directory -Force $app | Out-Null
   (Get-FileHash $dll).Hash | Set-Content "$app\dll.sha256"
@@ -551,7 +582,12 @@ function Show-Menu {
   $Host.UI.RawUI.WindowTitle = "WOLED Banding Compensation"
   $sel = -1
   while ($true) {
-    $s = Get-State; $next = Get-Next $s
+    try { $s = Get-State; $next = Get-Next $s }
+    catch {
+      Write-Log "status: $_"; Say "Cannot read the status: $_" Red; Say "Press a key to retry, Esc to quit."
+      if ("$((Read-Key).Key)" -eq "Escape") { return }
+      continue
+    }
     if ($sel -lt 0) { for ($i = 0; $i -lt $items.Count; $i++) { if ($items[$i][3] -eq $next[0]) { $sel = $i } } }
     $run = $null
     Clear-Host; [Console]::CursorVisible = $false
@@ -575,6 +611,7 @@ function Show-Menu {
       [void](Read-Key 10 "Any key to go back")
       $sel = -1
     } catch {
+      Write-Log "${action}: $_"
       Write-Host ""; Show-Result $false "$_"; Write-Host ""
       [void](Read-Key 10 "Any key to go back")
     }
@@ -584,11 +621,17 @@ function Show-Menu {
 if ($MyInvocation.InvocationName -eq ".") { return }   # tests laden alleen de functies
 [Diagnostics.Process]::EnterDebugMode()
 if ($cmd -notin "watch","testguard","tune","mask") { Initialize-Console }
-switch ($cmd) {
-  "menu"  { Show-Menu }
-  "watch" { Watch }
-  "testguard" { Undo-Test $id }
-  "tune"  { Tune }
-  "mask"  { Tune "generate.html" }
-  default { Invoke-Action $cmd }
+try {
+  switch ($cmd) {
+    "menu"  { Show-Menu }
+    "watch" { Watch }
+    "testguard" { Undo-Test $id }
+    "tune"  { Tune }
+    "mask"  { Tune "generate.html" }
+    default { Invoke-Action $cmd }
+  }
+} catch {
+  Write-Log "${cmd}: $_"
+  if ($cmd -eq "menu") { Write-Host "$_" -ForegroundColor Red; [void](Read-Host "Press Enter to close") }
+  exit 1
 }

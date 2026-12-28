@@ -34,7 +34,7 @@
 
 #define DITHER_GAMMA 2.2
 
-#define RELEASE_IF_NOT_NULL(x) { if (x != NULL) { x->Release(); } }
+#define RELEASE_IF_NOT_NULL(x) { if (x != NULL) { x->Release(); x = NULL; } }
 #define _STRINGIFY(x) #x
 #define STRINGIFY(x) _STRINGIFY(x)
 #define LOG_FILE_PATH R"(%SYSTEMROOT%\Temp\demura\dwm_demura.log)"
@@ -42,8 +42,8 @@
 #define __LOG_ONLY_ONCE(x, y) if (static bool first_log_##y = true) { log_to_file(x); first_log_##y = false; }
 #define _LOG_ONLY_ONCE(x, y) __LOG_ONLY_ONCE(x, y)
 #define LOG_ONLY_ONCE(x) _LOG_ONLY_ONCE(x, __COUNTER__)
-#define EXECUTE_WITH_LOG(winapi_func_hr) winapi_func_hr;
-#define EXECUTE_D3DCOMPILE_WITH_LOG(winapi_func_hr, error_interface) winapi_func_hr;
+// een mislukte D3D-aanroep: loggen en het beeld ongewijzigd doorlaten
+#define CHECK_HR(call) { HRESULT hr_ = (call); if (FAILED(hr_)) { LogFailure(#call, hr_); return false; } }
 #define LOG_ADDRESS(prefix_message, address) \
 	{ \
 		std::stringstream ss; \
@@ -344,6 +344,16 @@ ID3D11ShaderResourceView* noiseTextureView;
 
 ID3D11Buffer* constantBuffer;
 
+static void LogFailure(const char* what, HRESULT hr)
+{
+	static int count = 0;   // niet elk frame blijven schrijven
+	if (count >= 20) return;
+	count++;
+	char message[512];
+	snprintf(message, sizeof(message), "failed (hr=0x%08lX): %s", (unsigned long)hr, what);
+	log_to_file(message);
+}
+
 void DrawRectangle(struct tagRECT* rect, int index)
 {
 	float width = backBufferDesc.Width;
@@ -374,7 +384,8 @@ void DrawRectangle(struct tagRECT* rect, int index)
 	};
 
 	D3D11_MAPPED_SUBRESOURCE resource;
-	EXECUTE_WITH_LOG(deviceContext->Map(vertexBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &resource))
+	HRESULT mapped = deviceContext->Map(vertexBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &resource);
+	if (FAILED(mapped)) { LogFailure("Map vertex buffer", mapped); return; }
 	memcpy(resource.pData, vertexData, stride * numVerts);
 	deviceContext->Unmap(vertexBuffer, 0);
 
@@ -578,12 +589,13 @@ static bool DemuraUploadMask()
 
 	ID3D11Texture2D* tex = NULL;
 	ID3D11ShaderResourceView* view = NULL;
-	if (FAILED(device->CreateTexture2D(&desc, &initData, &tex))) return false;
+	// oude maskertextuur eerst los: bij een fout liever geen correctie dan een verkeerde maat
+	RELEASE_IF_NOT_NULL(g_maskView)
+	CHECK_HR(device->CreateTexture2D(&desc, &initData, &tex))
 	HRESULT hr = device->CreateShaderResourceView(tex, NULL, &view);
 	tex->Release();
-	if (FAILED(hr)) return false;
+	if (FAILED(hr)) { LogFailure("mask view", hr); return false; }
 
-	RELEASE_IF_NOT_NULL(g_maskView)
 	g_maskView = view;
 	free(g_maskData);   // the GPU copy is all we need until the file changes
 	g_maskData = NULL;
@@ -591,144 +603,131 @@ static bool DemuraUploadMask()
 	return true;
 }
 
-void InitializeStuff(ID3D11Device* inputDevice)
+bool InitializeStuff(ID3D11Device* inputDevice)
 {
-	try
+	device = inputDevice;
+	device->AddRef();
+	LOG_ONLY_ONCE("Device successfully gathered")
+	LOG_ADDRESS("The device address is: ", device)
+
+	device->GetImmediateContext(&deviceContext);
+	LOG_ONLY_ONCE("Got context after device")
+	LOG_ADDRESS("The Device context is located at address: ", deviceContext)
 	{
-		device = inputDevice;
-		device->AddRef();
-		LOG_ONLY_ONCE("Device successfully gathered")
-		LOG_ADDRESS("The device address is: ", device)
+		ID3DBlob* vsBlob = NULL;
+		ID3DBlob* compile_error_interface = NULL;
+		LOG_ONLY_ONCE(("Trying to compile vshader with this code:\n" + std::string(shaders)).c_str())
+		HRESULT compiled = D3DCompile(shaders, sizeof shaders, NULL, NULL, NULL, "VS", "vs_5_0", 0, 0, &vsBlob,
+			&compile_error_interface);
+		if (compile_error_interface) compile_error_interface->Release();
+		if (FAILED(compiled)) { LogFailure("compile VS", compiled); return false; }
 
-		device->GetImmediateContext(&deviceContext);
-		LOG_ONLY_ONCE("Got context after device")
-		LOG_ADDRESS("The Device context is located at address: ", deviceContext)
+
+		LOG_ONLY_ONCE("Vertex shader compiled successfully")
+		CHECK_HR(device->CreateVertexShader(vsBlob->GetBufferPointer(),
+			vsBlob->GetBufferSize(), NULL, &vertexShader))
+
+
+		LOG_ONLY_ONCE("Vertex shader created successfully")
+		D3D11_INPUT_ELEMENT_DESC inputElementDesc[] =
 		{
-			ID3DBlob* vsBlob;
-			ID3DBlob* compile_error_interface;
-			LOG_ONLY_ONCE(("Trying to compile vshader with this code:\n" + std::string(shaders)).c_str())
-			EXECUTE_D3DCOMPILE_WITH_LOG(
-				D3DCompile(shaders, sizeof shaders, NULL, NULL, NULL, "VS", "vs_5_0", 0, 0, &vsBlob, &
-					compile_error_interface), compile_error_interface)
-
-
-			LOG_ONLY_ONCE("Vertex shader compiled successfully")
-			EXECUTE_WITH_LOG(device->CreateVertexShader(vsBlob->GetBufferPointer(),
-				vsBlob->GetBufferSize(), NULL, &vertexShader))
-
-
-			LOG_ONLY_ONCE("Vertex shader created successfully")
-			D3D11_INPUT_ELEMENT_DESC inputElementDesc[] =
+			{"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
 			{
-				{"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
-				{
-					"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, D3D11_APPEND_ALIGNED_ELEMENT,
-					D3D11_INPUT_PER_VERTEX_DATA, 0
-				}
-			};
-			EXECUTE_WITH_LOG(device->CreateInputLayout(inputElementDesc, ARRAYSIZE(inputElementDesc),
-				vsBlob->GetBufferPointer(),
-				vsBlob->GetBufferSize(), &inputLayout))
-
-			vsBlob->Release();
-		}
-		{
-			ID3DBlob* psBlob;
-			ID3DBlob* compile_error_interface;
-			EXECUTE_D3DCOMPILE_WITH_LOG(
-				D3DCompile(shaders, sizeof shaders, NULL, NULL, NULL, "PS", "ps_5_0", 0, 0, &psBlob, &
-					compile_error_interface), compile_error_interface)
-
-			LOG_ONLY_ONCE("Pixel shader compiled successfully")
-			device->CreatePixelShader(psBlob->GetBufferPointer(),
-			                          psBlob->GetBufferSize(), NULL, &pixelShader);
-			psBlob->Release();
-		}
-		{
-			stride = 4 * sizeof(float);
-			numVerts = 4;
-			offset = 0;
-
-			D3D11_BUFFER_DESC vertexBufferDesc = {};
-			vertexBufferDesc.ByteWidth = stride * numVerts;
-			vertexBufferDesc.Usage = D3D11_USAGE_DYNAMIC;
-			vertexBufferDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-			vertexBufferDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-
-			EXECUTE_WITH_LOG(device->CreateBuffer(&vertexBufferDesc, NULL, &vertexBuffer))
-		}
-		{
-			D3D11_SAMPLER_DESC samplerDesc = {};
-			samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
-			samplerDesc.AddressU = samplerDesc.AddressV = samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-			samplerDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
-
-			EXECUTE_WITH_LOG(device->CreateSamplerState(&samplerDesc, &samplerState))
-		}
-		{
-			D3D11_SAMPLER_DESC samplerDesc = {};
-			samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
-			samplerDesc.AddressU = samplerDesc.AddressV = samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
-			samplerDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
-
-			EXECUTE_WITH_LOG(device->CreateSamplerState(&samplerDesc, &noiseSamplerState))
-		}
-		{
-			D3D11_TEXTURE2D_DESC desc = {};
-			desc.Width = NOISE_SIZE;
-			desc.Height = NOISE_SIZE;
-			desc.MipLevels = 1;
-			desc.ArraySize = 1;
-			desc.Format = DXGI_FORMAT_R32_FLOAT;
-			desc.SampleDesc.Count = 1;
-			desc.SampleDesc.Quality = 0;
-			desc.Usage = D3D11_USAGE_IMMUTABLE;
-			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-
-			float noise[NOISE_SIZE][NOISE_SIZE];
-
-			for (int i = 0; i < NOISE_SIZE; i++)
-			{
-				for (int j = 0; j < NOISE_SIZE; j++)
-				{
-					noise[i][j] = (noiseBytes[i][j] + 0.5) / 256;
-				}
+				"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, D3D11_APPEND_ALIGNED_ELEMENT,
+				D3D11_INPUT_PER_VERTEX_DATA, 0
 			}
+		};
+		CHECK_HR(device->CreateInputLayout(inputElementDesc, ARRAYSIZE(inputElementDesc),
+			vsBlob->GetBufferPointer(),
+			vsBlob->GetBufferSize(), &inputLayout))
 
-			D3D11_SUBRESOURCE_DATA initData;
-			initData.pSysMem = noise;
-			initData.SysMemPitch = sizeof(noise[0]);
+		vsBlob->Release();
+	}
+	{
+		ID3DBlob* psBlob = NULL;
+		ID3DBlob* compile_error_interface = NULL;
+		HRESULT compiled = D3DCompile(shaders, sizeof shaders, NULL, NULL, NULL, "PS", "ps_5_0", 0, 0, &psBlob,
+			&compile_error_interface);
+		if (compile_error_interface) compile_error_interface->Release();
+		if (FAILED(compiled)) { LogFailure("compile PS", compiled); return false; }
 
-			ID3D11Texture2D* tex;
-			EXECUTE_WITH_LOG(device->CreateTexture2D(&desc, &initData, &tex))
-			EXECUTE_WITH_LOG(device->CreateShaderResourceView((ID3D11Resource*)tex, NULL, &noiseTextureView))
-			tex->Release();
-		}
+		LOG_ONLY_ONCE("Pixel shader compiled successfully")
+		HRESULT created = device->CreatePixelShader(psBlob->GetBufferPointer(),
+		                          psBlob->GetBufferSize(), NULL, &pixelShader);
+		psBlob->Release();
+		if (FAILED(created)) { LogFailure("CreatePixelShader", created); return false; }
+	}
+	{
+		stride = 4 * sizeof(float);
+		numVerts = 4;
+		offset = 0;
+
+		D3D11_BUFFER_DESC vertexBufferDesc = {};
+		vertexBufferDesc.ByteWidth = stride * numVerts;
+		vertexBufferDesc.Usage = D3D11_USAGE_DYNAMIC;
+		vertexBufferDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+		vertexBufferDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+
+		CHECK_HR(device->CreateBuffer(&vertexBufferDesc, NULL, &vertexBuffer))
+	}
+	{
+		D3D11_SAMPLER_DESC samplerDesc = {};
+		samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+		samplerDesc.AddressU = samplerDesc.AddressV = samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+		samplerDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+
+		CHECK_HR(device->CreateSamplerState(&samplerDesc, &samplerState))
+	}
+	{
+		D3D11_SAMPLER_DESC samplerDesc = {};
+		samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+		samplerDesc.AddressU = samplerDesc.AddressV = samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+		samplerDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+
+		CHECK_HR(device->CreateSamplerState(&samplerDesc, &noiseSamplerState))
+	}
+	{
+		D3D11_TEXTURE2D_DESC desc = {};
+		desc.Width = NOISE_SIZE;
+		desc.Height = NOISE_SIZE;
+		desc.MipLevels = 1;
+		desc.ArraySize = 1;
+		desc.Format = DXGI_FORMAT_R32_FLOAT;
+		desc.SampleDesc.Count = 1;
+		desc.SampleDesc.Quality = 0;
+		desc.Usage = D3D11_USAGE_IMMUTABLE;
+		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+		float noise[NOISE_SIZE][NOISE_SIZE];
+
+		for (int i = 0; i < NOISE_SIZE; i++)
 		{
-			D3D11_BUFFER_DESC constantBufferDesc = {};
-			constantBufferDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-			constantBufferDesc.ByteWidth = 80;   // matches cbuffer Params in the shader
-			constantBufferDesc.Usage = D3D11_USAGE_DYNAMIC;
-			constantBufferDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-
-			EXECUTE_WITH_LOG(device->CreateBuffer(&constantBufferDesc, NULL, &constantBuffer))
-			LOG_ONLY_ONCE("Final buffer created in InitializeStuff")
+			for (int j = 0; j < NOISE_SIZE; j++)
+			{
+				noise[i][j] = (noiseBytes[i][j] + 0.5) / 256;
+			}
 		}
+
+		D3D11_SUBRESOURCE_DATA initData;
+		initData.pSysMem = noise;
+		initData.SysMemPitch = sizeof(noise[0]);
+
+		ID3D11Texture2D* tex = NULL;
+		CHECK_HR(device->CreateTexture2D(&desc, &initData, &tex))
+		CHECK_HR(device->CreateShaderResourceView((ID3D11Resource*)tex, NULL, &noiseTextureView))
+		tex->Release();
 	}
-	catch (std::exception& ex)
 	{
-		std::stringstream ex_message;
-		ex_message << "Exception caught at line " << __LINE__ << ": " << ex.what() << std::endl;
-		LOG_ONLY_ONCE(ex_message.str().c_str())
-		throw;
+		D3D11_BUFFER_DESC constantBufferDesc = {};
+		constantBufferDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+		constantBufferDesc.ByteWidth = 80;   // matches cbuffer Params in the shader
+		constantBufferDesc.Usage = D3D11_USAGE_DYNAMIC;
+		constantBufferDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+
+		CHECK_HR(device->CreateBuffer(&constantBufferDesc, NULL, &constantBuffer))
+		LOG_ONLY_ONCE("Final buffer created in InitializeStuff")
 	}
-	catch (...)
-	{
-		std::stringstream ex_message;
-		ex_message << "Exception caught at line " << __LINE__ << ": " << std::endl;
-		LOG_ONLY_ONCE(ex_message.str().c_str())
-		throw;
-	}
+	return true;
 }
 
 void UninitializeStuff()
@@ -750,12 +749,43 @@ void UninitializeStuff()
 	RELEASE_IF_NOT_NULL(constantBuffer)
 	RELEASE_IF_NOT_NULL(g_maskView)
 	free(g_maskData);
+	g_maskData = NULL;
+	g_maskDirty = true;
+	memset(textureDesc, 0, sizeof(textureDesc));
+}
+
+// Zorgt dat alle D3D-objecten bij dit device horen. Opnieuw opbouwen na een driverreset;
+// een half mislukte initialisatie wordt opgeruimd en hooguit drie keer opnieuw geprobeerd.
+static bool EnsureDevice(ID3D11Device* current)
+{
+	static int failures = 0;
+	static ULONGLONG retryAt = 0, lastUse = 0;
+	const ULONGLONG now = GetTickCount64();
+	if (device == current) { lastUse = now; return true; }
+	if (device != NULL)
+	{
+		// een tweede videokaart die tegelijk actief is niet steeds laten wisselen
+		if (device->GetDeviceRemovedReason() == S_OK && now - lastUse < 5000) return false;
+		UninitializeStuff();
+	}
+	if (failures >= 3 || now < retryAt) return false;
+	if (!InitializeStuff(current))
+	{
+		UninitializeStuff();
+		failures++;
+		retryAt = now + 5000;
+		return false;
+	}
+	failures = 0;
+	lastUse = now;
+	if (g_maskData == NULL) LoadMaskData(&g_cfg);
+	return true;
 }
 
 // Shared rendering core. Does NOT release backBuffer - caller handles it.
 bool RenderLUT(ID3D11Texture2D* backBuffer, struct tagRECT* rects, int numRects)
 {
-	ID3D11RenderTargetView* renderTargetView;
+	ID3D11RenderTargetView* renderTargetView = NULL;
 
 	D3D11_TEXTURE2D_DESC newBackBufferDesc;
 	backBuffer->GetDesc(&newBackBufferDesc);
@@ -788,6 +818,12 @@ bool RenderLUT(ID3D11Texture2D* backBuffer, struct tagRECT* rects, int numRects)
 		LOG_ONLY_ONCE(message)
 		return false;
 	}
+	ID3D11Device* current = NULL;
+	backBuffer->GetDevice(&current);
+	const bool ready = EnsureDevice(current);
+	current->Release();
+	if (!ready) return false;
+
 	if (!DemuraUploadMask())
 	{
 		LOG_ONLY_ONCE("demura: mask texture upload failed")
@@ -797,12 +833,6 @@ bool RenderLUT(ID3D11Texture2D* backBuffer, struct tagRECT* rects, int numRects)
 	D3D11_TEXTURE2D_DESC oldTextureDesc = textureDesc[index];
 	if (newBackBufferDesc.Width > oldTextureDesc.Width || newBackBufferDesc.Height > oldTextureDesc.Height)
 	{
-		if (texture[index] != NULL)
-		{
-			texture[index]->Release();
-			textureView[index]->Release();
-		}
-
 		UINT newWidth = max(newBackBufferDesc.Width, oldTextureDesc.Width);
 		UINT newHeight = max(newBackBufferDesc.Height, oldTextureDesc.Height);
 
@@ -816,16 +846,22 @@ bool RenderLUT(ID3D11Texture2D* backBuffer, struct tagRECT* rects, int numRects)
 		newTextureDesc.CPUAccessFlags = 0;
 		newTextureDesc.MiscFlags = 0;
 
+		// pas vervangen als beide gelukt zijn, anders volgende keer opnieuw
+		ID3D11Texture2D* newTexture = NULL;
+		ID3D11ShaderResourceView* newView = NULL;
+		CHECK_HR(device->CreateTexture2D(&newTextureDesc, NULL, &newTexture))
+		HRESULT viewed = device->CreateShaderResourceView((ID3D11Resource*)newTexture, NULL, &newView);
+		if (FAILED(viewed)) { newTexture->Release(); LogFailure("copy texture view", viewed); return false; }
+		RELEASE_IF_NOT_NULL(textureView[index])
+		RELEASE_IF_NOT_NULL(texture[index])
+		texture[index] = newTexture;
+		textureView[index] = newView;
 		textureDesc[index] = newTextureDesc;
-
-		EXECUTE_WITH_LOG(device->CreateTexture2D(&textureDesc[index], NULL, &texture[index]))
-		EXECUTE_WITH_LOG(
-			device->CreateShaderResourceView((ID3D11Resource*)texture[index], NULL, &textureView[index]))
 	}
 
 	backBufferDesc = newBackBufferDesc;
 
-	EXECUTE_WITH_LOG(device->CreateRenderTargetView((ID3D11Resource*)backBuffer, NULL, &renderTargetView))
+	CHECK_HR(device->CreateRenderTargetView((ID3D11Resource*)backBuffer, NULL, &renderTargetView))
 	const D3D11_VIEWPORT d3d11_viewport(0, 0, backBufferDesc.Width, backBufferDesc.Height, 0.0f, 1.0f);
 	deviceContext->RSSetViewports(1, &d3d11_viewport);
 
@@ -858,7 +894,7 @@ bool RenderLUT(ID3D11Texture2D* backBuffer, struct tagRECT* rects, int numRects)
 	constantData[19] = g_cfg.debug ? 1.0f : 0.0f;
 
 	D3D11_MAPPED_SUBRESOURCE resource;
-	EXECUTE_WITH_LOG(deviceContext->Map((ID3D11Resource*)constantBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0,
+	CHECK_HR(deviceContext->Map((ID3D11Resource*)constantBuffer, 0, D3D11_MAP_WRITE_DISCARD, 0,
 		&resource))
 	memcpy(resource.pData, constantData, sizeof(constantData));
 	deviceContext->Unmap((ID3D11Resource*)constantBuffer, 0);
@@ -887,18 +923,8 @@ bool ApplyLUT(IDXGISwapChain* swapChain, struct tagRECT* rects, int numRects)
 {
 	try
 	{
-		if (!device)
-		{
-			LOG_ONLY_ONCE("Initializing stuff in ApplyLUT")
-			ID3D11Device* dev;
-			EXECUTE_WITH_LOG(swapChain->GetDevice(IID_ID3D11Device, (void**)&dev))
-			InitializeStuff(dev);
-			dev->Release();
-		}
-		LOG_ONLY_ONCE("Init done, continuing with LUT application")
-
 		ID3D11Texture2D* backBuffer;
-		EXECUTE_WITH_LOG(swapChain->GetBuffer(0, IID_ID3D11Texture2D, (void**)&backBuffer))
+		CHECK_HR(swapChain->GetBuffer(0, IID_ID3D11Texture2D, (void**)&backBuffer))
 
 		bool result = RenderLUT(backBuffer, rects, numRects);
 		backBuffer->Release();
@@ -925,14 +951,6 @@ bool ApplyLUTDirect(ID3D11Texture2D* backBuffer, struct tagRECT* rects, int numR
 {
 	try
 	{
-		if (!device)
-		{
-			LOG_ONLY_ONCE("Initializing from texture device (25H2)")
-			ID3D11Device* dev;
-			backBuffer->GetDevice(&dev);
-			InitializeStuff(dev);
-			dev->Release();
-		}
 		return RenderLUT(backBuffer, rects, numRects);
 	}
 	catch (std::exception& ex)
@@ -1051,6 +1069,33 @@ struct HookGuard
 	~HookGuard() { InterlockedDecrement(&g_inHook); }
 };
 
+// NULL bij een beveiligd oppervlak of als de interne indeling niet klopt
+static IDXGISwapChain* GetSwapChain(void* overlaySwapChain)
+{
+	__try
+	{
+		unsigned char* chain = (unsigned char*)overlaySwapChain;
+		if (isWindows11_24h2)
+		{
+			if (*(bool*)(chain + IOverlaySwapChain_HardwareProtected_offset_w11_24h2)) return NULL;
+			return *(IDXGISwapChain**)(chain + IOverlaySwapChain_IDXGISwapChain_offset_w11_24h2);
+		}
+		if (isWindows11)
+		{
+			if (*(bool*)(chain + IOverlaySwapChain_HardwareProtected_offset_w11)) return NULL;
+			unsigned char* real = chain - *(int*)(chain - 4) - 0x1b0;
+			return *(IDXGISwapChain**)(real + IOverlaySwapChain_IDXGISwapChain_offset_w11);
+		}
+		if (*(bool*)(chain + IOverlaySwapChain_HardwareProtected_offset)) return NULL;
+		return *(IDXGISwapChain**)(chain + IOverlaySwapChain_IDXGISwapChain_offset);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+		LOG_ONLY_ONCE("swap chain lookup failed: structured exception")
+		return NULL;
+	}
+}
+
 long long COverlayContext_Present_hook_24h2(void* self, void* overlaySwapChain, unsigned int a3, rectVec* rectVec,
 	int a5, void* a6, bool a7)
 {
@@ -1077,44 +1122,10 @@ long long COverlayContext_Present_hook_24h2(void* self, void* overlaySwapChain, 
 			}
 			else
 			{
-
-			bool hwProtected = false;
-			if (isWindows11_24h2)
-				hwProtected = *((bool*)overlaySwapChain + IOverlaySwapChain_HardwareProtected_offset_w11_24h2);
-			else if (isWindows11)
-				hwProtected = *((bool*)overlaySwapChain + IOverlaySwapChain_HardwareProtected_offset_w11);
-			else
-				hwProtected = *((bool*)overlaySwapChain + IOverlaySwapChain_HardwareProtected_offset);
-
-			if (!hwProtected)
-			{
-				IDXGISwapChain* swapChain = NULL;
-
-				if (isWindows11_24h2)
-				{
-					LOG_ONLY_ONCE("Gathering IDXGISwapChain pointer")
-					swapChain = *(IDXGISwapChain**)((unsigned char*)overlaySwapChain +
-						IOverlaySwapChain_IDXGISwapChain_offset_w11_24h2);
-				}
-				else if (isWindows11)
-				{
-					LOG_ONLY_ONCE("Gathering IDXGISwapChain pointer")
-					int sub_from_legacy_swapchain = *(int*)((unsigned char*)overlaySwapChain - 4);
-					void* real_overlay_swap_chain = (unsigned char*)overlaySwapChain - sub_from_legacy_swapchain -
-						0x1b0;
-					swapChain = *(IDXGISwapChain**)((unsigned char*)real_overlay_swap_chain +
-						IOverlaySwapChain_IDXGISwapChain_offset_w11);
-				}
-				else
-				{
-					swapChain = *(IDXGISwapChain**)((unsigned char*)overlaySwapChain +
-						IOverlaySwapChain_IDXGISwapChain_offset);
-				}
-
+				IDXGISwapChain* swapChain = GetSwapChain(overlaySwapChain);
 				if (swapChain != NULL)
 					ApplyLUT(swapChain, rectVec->start, rectVec->end - rectVec->start);
 			}
-			} // end else (non-25H2)
 	}
 
 	return COverlayContext_Present_orig_24h2(self, overlaySwapChain, a3, rectVec, a5, a6, a7);
@@ -1129,33 +1140,9 @@ long COverlayContext_Present_hook(void* self, void* overlaySwapChain, unsigned i
 	{
 		LOG_ONLY_ONCE("I am inside COverlayContext::Present hook inside the main if condition")
 
-		bool hwProtected = false;
-		if (isWindows11)
-			hwProtected = *((bool*)overlaySwapChain + IOverlaySwapChain_HardwareProtected_offset_w11);
-		else
-			hwProtected = *((bool*)overlaySwapChain + IOverlaySwapChain_HardwareProtected_offset);
-
-		if (!hwProtected)
-		{
-			IDXGISwapChain* swapChain;
-
-			if (isWindows11)
-			{
-				LOG_ONLY_ONCE("Gathering IDXGISwapChain pointer")
-				int sub_from_legacy_swapchain = *(int*)((unsigned char*)overlaySwapChain - 4);
-				void* real_overlay_swap_chain = (unsigned char*)overlaySwapChain - sub_from_legacy_swapchain -
-					0x1b0;
-				swapChain = *(IDXGISwapChain**)((unsigned char*)real_overlay_swap_chain +
-					IOverlaySwapChain_IDXGISwapChain_offset_w11);
-			}
-			else
-			{
-				swapChain = *(IDXGISwapChain**)((unsigned char*)overlaySwapChain +
-					IOverlaySwapChain_IDXGISwapChain_offset);
-			}
-
+		IDXGISwapChain* swapChain = GetSwapChain(overlaySwapChain);
+		if (swapChain != NULL)
 			ApplyLUT(swapChain, rectVec->start, rectVec->end - rectVec->start);
-		}
 	}
 
 	return COverlayContext_Present_orig(self, overlaySwapChain, a3, rectVec, a5, a6);
@@ -1212,7 +1199,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved)
 		{
 			HMODULE dwmcore = GetModuleHandle(L"dwmcore.dll");
 			MODULEINFO moduleInfo;
-			GetModuleInformation(GetCurrentProcess(), dwmcore, &moduleInfo, sizeof moduleInfo);
+			if (dwmcore == NULL || !GetModuleInformation(GetCurrentProcess(), dwmcore, &moduleInfo, sizeof moduleInfo))
+				return FALSE;
 
 			const DWORD buildNumber = GetWindowsBuildNumber();
 			if (buildNumber == 0)

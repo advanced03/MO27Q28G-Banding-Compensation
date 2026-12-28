@@ -67,6 +67,7 @@ function curveFromLevels() {
 
 async function load() {
   const r = await fetch('/api/config');
+  if (!r.ok) throw new Error(await r.text() || r.status);
   cfg = await r.json();
   strengths = CODES.map(c => Math.round(evalCurve(cfg.curve, nitsOf(c)) * 100) / 100);
   status = '';
@@ -94,13 +95,13 @@ function save(patch) {
   status = '';
   render();
   saveTimer = setTimeout(async () => {
-    const r = await fetch('/api/config', { method: 'POST', body: JSON.stringify(patch) });
-    if (r.ok) {
+    try {
+      const r = await fetch('/api/config', { method: 'POST', body: JSON.stringify(patch) });
+      if (!r.ok) throw new Error(await r.text() || r.status);
       cfg = { ...cfg, ...(await r.json()) };
       status = '';
       repaintAfterReload();
-    }
-    else status = 'save failed, see the tuning window';
+    } catch (e) { status = 'Not saved: ' + e.message + '. Reopen Tune strength from the menu.'; }
     render();
   }, 120);
 }
