@@ -392,6 +392,9 @@ function Bar([int]$count, $color = "Cyan") { Paint (([string][char]0x2588) * $co
 function Initialize-Console {
   $h = [W]::GetStdHandle(-11); $mode = [uint32]0
   if ([W]::GetConsoleMode($h, [ref]$mode)) { [void][W]::SetConsoleMode($h, ($mode -bor 4)) }   # ANSI-kleuren
+  # QuickEdit uit: een klik in het venster pauzeert anders het script tot je op Enter drukt
+  $in = [W]::GetStdHandle(-10); $mode = [uint32]0
+  if ([W]::GetConsoleMode($in, [ref]$mode)) { [void][W]::SetConsoleMode($in, (($mode -band (-bnot 0x40)) -bor 0x80)) }
   $f = New-Object W+Font
   $f.Size = [Runtime.InteropServices.Marshal]::SizeOf($f)
   $f.Y = $FontSize; $f.Family = 54; $f.Weight = 400; $f.Face = "Consolas"
