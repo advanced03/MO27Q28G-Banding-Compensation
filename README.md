@@ -24,7 +24,7 @@ winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--wait
 Run `banding.cmd`, then:
 
 1. **Build DLL** (1).
-2. **Colour test** (2). The yellow and cyan blocks must swap colours.
+2. **Colour test** (2). The red and blue blocks must swap colours.
 3. **Start** (3).
 4. **New mask** (M). No mask is included, so nothing changes visibly until you make one.
 5. **Tune strength** (4).

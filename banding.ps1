@@ -22,6 +22,11 @@ public static class W {
  [DllImport("kernel32")] public static extern bool CloseHandle(IntPtr h);
  [DllImport("kernel32", CharSet=CharSet.Unicode)] public static extern IntPtr GetModuleHandleW(string n);
  [DllImport("kernel32", CharSet=CharSet.Ansi)] public static extern IntPtr GetProcAddress(IntPtr m, string n);
+ [DllImport("kernel32")] public static extern IntPtr GetStdHandle(int n);
+ [DllImport("kernel32")] public static extern bool GetConsoleMode(IntPtr h, out uint m);
+ [DllImport("kernel32")] public static extern bool SetConsoleMode(IntPtr h, uint m);
+ [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct Font { public uint Size; public uint Index; public short X; public short Y; public int Family; public int Weight; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string Face; }
+ [DllImport("kernel32", CharSet=CharSet.Unicode)] public static extern bool SetCurrentConsoleFontEx(IntPtr h, bool max, ref Font f);
  [DllImport("user32")] public static extern short GetAsyncKeyState(int k);
  [DllImport("user32")] public static extern int GetWindowLong(IntPtr h, int i);
  [DllImport("user32")] public static extern int SetWindowLong(IntPtr h, int i, int v);
@@ -259,7 +264,7 @@ function Test-Watcher {
 
 function Stop-Demura {
   Set-Content "$dest\stop.flag" 1
-  for ($i = 0; $i -lt 50 -and (Test-Watcher); $i++) { Start-Sleep -Milliseconds 200 }
+  Wait-Spin "Stopping" { -not (Test-Watcher) } 10
   Remove-Dll
   Remove-Item "$dest\stop.flag" -ErrorAction SilentlyContinue
 }
@@ -271,13 +276,13 @@ function Uninstall {
   if (Get-ScheduledTask $task -ErrorAction SilentlyContinue) { Unregister-ScheduledTask $task -Confirm:$false; "Removed autostart task" }
   if (Test-Path $dest) {
     Stop-Demura
-    if (Get-Loaded) { Write-Host "The DLL is still loaded. Reboot and run Uninstall again." -ForegroundColor Yellow; return }
+    if (Get-Loaded) { Say "The DLL is still loaded. Reboot and run Uninstall again." Yellow; return }
     Remove-Item $dest -Recurse -Force; "Removed $dest"
   }
   $p = "$env:SystemRoot\Temp\dwm_lut_log_path.txt"
   if ((Test-Path $p) -and (Get-Content $p) -like "$dest\*") { Remove-Item $p -Force; "Removed $p" }
   if (Test-Path $app) { Remove-Item $app -Recurse -Force; "Removed $app" }
-  Write-Host "Uninstalled. You can now delete this folder: $here" -ForegroundColor Green
+  Say "Uninstalled. You can now delete this folder: $here" Green
 }
 
 function Open-Page($page) {
@@ -320,9 +325,9 @@ function Start-Demura {
   Install-App
   if (Get-ScheduledTask $task -ErrorAction SilentlyContinue) { Register-Autostart }
   Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$app\banding.ps1`" watch"
-  for ($i = 0; $i -lt 40 -and -not (Get-Loaded); $i++) { Start-Sleep -Milliseconds 250 }
+  Wait-Spin "Starting" { Get-Loaded } 10
   if (-not (Get-Loaded)) { throw "Not loaded. Close anti-cheat games and check $dest\dwm_demura.log" }
-  Write-Host "Started. On/off: Ctrl+Alt+Shift+F12" -ForegroundColor Green
+  Say "Started. On/off: Ctrl+Alt+Shift+F12" Green
 }
 
 function Invoke-Action($name) {
@@ -340,19 +345,89 @@ function Invoke-Action($name) {
   }
 }
 
-function Read-Key([int]$seconds = 0, [string]$label = "") {
+# ---- terminal UI ----------------------------------------------------------------------------
+$FontSize = 22   # lettergrootte in pixels
+$Esc = [char]27
+$Rgb = @{ White = "255;255;255"; Gray = "200;200;200"; Black = "0;0;0"; Red = "255;0;0"; Green = "0;225;0"
+          Blue = "0;0;255"; Yellow = "255;215;0"; Cyan = "0;200;255"; DarkCyan = "0;200;255" }
+
+function Paint($text, $fg = "White", $bg = "") {
+  $s = "$($Esc)[38;2;$($Rgb[$fg])m"
+  if ($bg) { $s += "$($Esc)[48;2;$($Rgb[$bg])m" }
+  "$s$text$($Esc)[0m"
+}
+function Say($text, $color = "White") { Write-Host ("   " + (Paint $text $color)) }
+function Line($text = "") { Write-Host "$text$($Esc)[K" }   # regel overschrijven zonder flikkeren
+function Bar([int]$count, $color = "Cyan") { Paint (([string][char]0x2588) * $count) $color }
+
+function Initialize-Console {
+  $h = [W]::GetStdHandle(-11); $mode = [uint32]0
+  if ([W]::GetConsoleMode($h, [ref]$mode)) { [void][W]::SetConsoleMode($h, ($mode -bor 4)) }   # ANSI-kleuren
+  $f = New-Object W+Font
+  $f.Size = [Runtime.InteropServices.Marshal]::SizeOf($f)
+  $f.Y = $FontSize; $f.Family = 54; $f.Weight = 400; $f.Face = "Consolas"
+  [void][W]::SetCurrentConsoleFontEx($h, $false, [ref]$f)
+  try { [Console]::BackgroundColor = "Black"; [Console]::SetWindowSize(64, 32); Clear-Host } catch {}
+}
+
+# bewegende lichtstreep onder de titel
+function Show-Shimmer([int]$frame) {
+  $width = 44; $pos = $frame % ($width + 16) - 8
+  $line = ""
+  for ($i = 0; $i -lt $width; $i++) {
+    $d = [Math]::Abs($i - $pos)
+    $c = if ($d -le 1) { "White" } elseif ($d -le 4) { "Cyan" } else { "Blue" }
+    $line += Paint ([string][char]0x2580) $c
+  }
+  [Console]::SetCursorPosition(0, 2); Write-Host "   $line" -NoNewline
+}
+
+function Show-Intro {
+  Clear-Host
+  $title = "   WOLED BANDING COMPENSATION"
+  for ($i = 1; $i -le $title.Length; $i++) {
+    [Console]::SetCursorPosition(0, 1)
+    Write-Host ((Paint $title.Substring(0, $i) "White") + (Bar 1)) -NoNewline
+    Start-Sleep -Milliseconds 14
+  }
+  for ($i = 0; $i -lt 60; $i += 3) { Show-Shimmer $i; Start-Sleep -Milliseconds 16 }
+}
+
+function Wait-Spin($label, [scriptblock]$until, [int]$seconds) {
+  $end = (Get-Date).AddSeconds($seconds); $i = 0
+  while ((Get-Date) -lt $end -and -not (& $until)) {
+    Write-Host ("`r   {0} {1}... " -f (Paint "|/-\"[$i++ % 4] "Cyan"), $label) -NoNewline
+    Start-Sleep -Milliseconds 100
+  }
+  Write-Host "`r$($Esc)[K" -NoNewline
+}
+
+function Show-Result($ok, $text) {
+  $tag = if ($ok) { "  OK  " } else { " FAIL " }
+  $bg = if ($ok) { "Green" } else { "Red" }
+  $fg = if ($ok) { "Black" } else { "White" }
+  foreach ($on in $true, $false, $true, $false, $true) {
+    $t = if ($on) { Paint $tag $fg $bg } else { Paint $tag $bg }
+    Write-Host "`r   $t " -NoNewline; Start-Sleep -Milliseconds 90
+  }
+  Write-Host (Paint $text "White")
+}
+
+function Read-Key([int]$seconds = 0, [string]$label = "", [scriptblock]$idle = $null) {
   while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
-  $end = (Get-Date).AddSeconds($seconds); $shown = -1
+  $end = (Get-Date).AddSeconds($seconds); $frame = 0
   while ($seconds -eq 0 -or (Get-Date) -lt $end) {
     if ([Console]::KeyAvailable) { if ($label) { Write-Host "" }; return [Console]::ReadKey($true) }
-    $left = [int][Math]::Ceiling(($end - (Get-Date)).TotalSeconds)
-    if ($label -and $seconds -and $left -ne $shown) { Write-Host ("`r   $label in {0}s  " -f $left) -NoNewline -ForegroundColor Gray; $shown = $left }
+    if ($idle) { & $idle $frame; $frame += 2 }
+    if ($label -and $seconds) {
+      $left = [Math]::Max(0, ($end - (Get-Date)).TotalSeconds)
+      $n = [int][Math]::Ceiling(20 * $left / $seconds)
+      Write-Host ("`r   {0}{1} {2}s  {3}$($Esc)[K" -f (Bar $n), (" " * (20 - $n)), [int][Math]::Ceiling($left), $label) -NoNewline
+    }
     Start-Sleep -Milliseconds 50
   }
   if ($label) { Write-Host "" }
 }
-
-function Say($text, $color = "Gray") { Write-Host "   $text" -ForegroundColor $color }
 
 function Build-Dll {
   $log = "$here\build.log"
@@ -360,11 +435,12 @@ function Build-Dll {
   [void]$p.Handle
   $start = Get-Date; $i = 0
   while (-not $p.HasExited) {
-    Write-Host ("`r   {0} Building... {1}s " -f "|/-\"[$i++ % 4], [int]((Get-Date) - $start).TotalSeconds) -NoNewline -ForegroundColor Cyan
-    Start-Sleep -Milliseconds 120
+    $pos = [Math]::Abs(($i++ % 40) - 20)   # blok stuitert heen en weer
+    Write-Host ("`r   {0}{1}{2} Building {3}s " -f (" " * $pos), (Bar 6), (" " * (20 - $pos)), [int]((Get-Date) - $start).TotalSeconds) -NoNewline
+    Start-Sleep -Milliseconds 50
   }
   Write-Host ""
-  if ($p.ExitCode -eq 0 -and (Test-Path "$here\build\dwm_demura.dll")) { Say "[OK] DLL built." Green }
+  if ($p.ExitCode -eq 0 -and (Test-Path "$here\build\dwm_demura.dll")) { Show-Result $true "DLL built." }
   else {
     Get-Content $log | Select-String "error" | Select-Object -First 8 | ForEach-Object { Say $_.Line Red }
     throw "Build failed, full output: $log"
@@ -373,13 +449,10 @@ function Build-Dll {
 
 function Show-Swatches {
   Write-Host ""
-  foreach ($row in 1..4) {
-    $a = "              "; $b = $a
-    if ($row -eq 2) { $a = "LEFT = YELLOW "; $b = " RIGHT = CYAN " }
-    Write-Host "     " -NoNewline
-    Write-Host $a -NoNewline -BackgroundColor Yellow -ForegroundColor Black
-    Write-Host "    " -NoNewline
-    Write-Host $b -BackgroundColor Cyan -ForegroundColor Black
+  foreach ($row in 1..5) {
+    $a = " " * 18; $b = $a
+    if ($row -eq 3) { $a = "    LEFT = RED    "; $b = "   RIGHT = BLUE   " }
+    Write-Host ("   " + (Paint $a "White" "Red") + "    " + (Paint $b "White" "Blue"))
   }
   Write-Host ""
 }
@@ -404,7 +477,7 @@ function Test-Hook {
   New-Item -ItemType Directory -Force $app | Out-Null
   (Get-FileHash $dll).Hash | Set-Content "$app\dll.sha256"
   Set-Content "$dest\passed.txt" (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash
-  Say "[OK] Test passed." Green
+  Show-Result $true "Test passed."
   Say "Start the correction now? [Y/N]" Yellow
   $k = Read-Key 10 "Skipping"
   if ($k -and "$($k.Key)" -eq "Y") { Invoke-Action "start" }
@@ -440,56 +513,59 @@ $items = @(
   @("0","SYSTEM","Exit","exit"))
 
 function Show-Screen($s, $sel, $next) {
-  Clear-Host
-  Write-Host ""
-  Write-Host "   WOLED BANDING COMPENSATION   " -BackgroundColor DarkCyan -ForegroundColor Black -NoNewline
-  Write-Host "  MO27Q28G" -ForegroundColor Gray
-  Write-Host ""
-  foreach ($p in @(@("Correction",$s.loaded,"ON","off"), @("Autostart",$s.auto,"enabled","disabled"))) {
-    Write-Host ("   {0,-12}" -f $p[0]) -NoNewline -ForegroundColor Gray
-    if ($p[1]) { Write-Host "* $($p[2])" -ForegroundColor Green } else { Write-Host "- $($p[3])" -ForegroundColor Gray }
+  [Console]::SetCursorPosition(0, 0)
+  Line
+  Line ("   " + (Paint "WOLED BANDING COMPENSATION" "White") + "   " + (Paint " MO27Q28G " "Black" "Cyan"))
+  Line
+  Line
+  foreach ($p in @(@("Correction",$s.loaded,"  ON  ","  OFF "), @("Autostart",$s.auto,"  ON  ","  OFF "))) {
+    $pill = if ($p[1]) { Paint $p[2] "Black" "Green" } else { Paint $p[3] "White" "Red" }
+    Line ("   " + (Paint ("{0,-14}" -f $p[0]) "White") + $pill)
   }
-  if ($s.locked) { Say "! Locked out after a DWM crash" Red }
+  if ($s.locked) { Line ("   " + (Paint " Locked out after a DWM crash " "White" "Red")) }
   $group = ""
   for ($i = 0; $i -lt $items.Count; $i++) {
     $it = $items[$i]
-    if ($it[1] -ne $group) { $group = $it[1]; Write-Host ""; Say $group DarkCyan }
-    $line = "  {0}  {1,-22}" -f $it[0], $it[2]
-    if ($i -eq $sel) { Write-Host "  $line" -NoNewline -BackgroundColor Gray -ForegroundColor Black } else { Write-Host "  $line" -NoNewline }
-    Write-Host ""
+    if ($it[1] -ne $group) { $group = $it[1]; Line; Line ("   " + (Paint $group "Cyan")) }
+    $row = "  {0}   {1,-26}" -f $it[0], $it[2]
+    if ($i -eq $sel) { Line (" " + (Bar 1) + " " + (Paint $row "Black" "White")) }
+    else { Line ("   " + (Paint $row "White")) }
   }
-  Write-Host ""
-  if ($s.locked -or $s.updated) { Say $next[1] Yellow }
+  Line
+  if ($s.locked -or $s.updated) { Line ("   " + (Paint $next[1] "Yellow")) }
+  Write-Host "$($Esc)[J" -NoNewline   # rest van een vorig scherm wissen
 }
 
 function Show-Menu {
   $Host.UI.RawUI.WindowTitle = "WOLED Banding Compensation"
+  Show-Intro
   $sel = -1
   while ($true) {
     $s = Get-State; $next = Get-Next $s
     if ($sel -lt 0) { for ($i = 0; $i -lt $items.Count; $i++) { if ($items[$i][3] -eq $next[0]) { $sel = $i } } }
     $run = $null
+    Clear-Host; [Console]::CursorVisible = $false
     while ($null -eq $run) {
       Show-Screen $s $sel $next
-      $k = Read-Key
+      $k = Read-Key -idle { param($frame) Show-Shimmer $frame }
       switch ("$($k.Key)") {
         "UpArrow"   { $sel = ($sel + $items.Count - 1) % $items.Count }
         "DownArrow" { $sel = ($sel + 1) % $items.Count }
         "Enter"     { $run = $sel }
-        "Escape"    { return }
+        "Escape"    { [Console]::CursorVisible = $true; return }
         default     { for ($i = 0; $i -lt $items.Count; $i++) { if ($items[$i][0] -eq "$($k.KeyChar)") { $run = $i; $sel = $i } } }
       }
     }
     $action = $items[$run][3]
-    if ($action -eq "exit") { return }
-    Clear-Host; Write-Host ""; Say $items[$run][2].ToUpper() Cyan; Write-Host ""
+    if ($action -eq "exit") { [Console]::CursorVisible = $true; return }
+    Clear-Host; Write-Host ""; Write-Host ("   " + (Paint (" " + $items[$run][2].ToUpper() + " ") "Black" "Cyan")); Write-Host ""
     try {
-      Invoke-Action $action | Out-Host
+      Invoke-Action $action | ForEach-Object { Say $_ }
       Write-Host ""
-      [void](Read-Key 15 "Any key to go back, auto return")
+      [void](Read-Key 15 "Any key to go back")
       $sel = -1
     } catch {
-      Write-Host ""; Say "[X] $_" Red; Say "Press any key to go back." Gray
+      Write-Host ""; Show-Result $false "$_"; Say "Press any key to go back."
       [void](Read-Key)
     }
   }
@@ -497,6 +573,7 @@ function Show-Menu {
 
 if ($MyInvocation.InvocationName -eq ".") { return }   # tests laden alleen de functies
 [Diagnostics.Process]::EnterDebugMode()
+if ($cmd -notin "watch","testguard","tune","mask") { Initialize-Console }
 switch ($cmd) {
   "menu"  { Show-Menu }
   "watch" { Watch }
