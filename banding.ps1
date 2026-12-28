@@ -392,34 +392,14 @@ function Bar([int]$count, $color = "Cyan") { Paint (([string][char]0x2588) * $co
 function Initialize-Console {
   $h = [W]::GetStdHandle(-11); $mode = [uint32]0
   if ([W]::GetConsoleMode($h, [ref]$mode)) { [void][W]::SetConsoleMode($h, ($mode -bor 4)) }   # ANSI-kleuren
+  # QuickEdit uit: een klik in het venster pauzeert anders het script tot je op Enter drukt
+  $in = [W]::GetStdHandle(-10); $mode = [uint32]0
+  if ([W]::GetConsoleMode($in, [ref]$mode)) { [void][W]::SetConsoleMode($in, (($mode -band (-bnot 0x40)) -bor 0x80)) }
   $f = New-Object W+Font
   $f.Size = [Runtime.InteropServices.Marshal]::SizeOf($f)
   $f.Y = $FontSize; $f.Family = 54; $f.Weight = 400; $f.Face = "Consolas"
   [void][W]::SetCurrentConsoleFontEx($h, $false, [ref]$f)
   try { [Console]::BackgroundColor = "Black"; [Console]::SetWindowSize(64, 32); Clear-Host } catch {}
-}
-
-# bewegende lichtstreep onder de titel
-function Show-Shimmer([int]$frame) {
-  $width = 44; $pos = $frame % ($width + 16) - 8
-  $line = ""
-  for ($i = 0; $i -lt $width; $i++) {
-    $d = [Math]::Abs($i - $pos)
-    $c = if ($d -le 1) { "White" } elseif ($d -le 4) { "Cyan" } else { "Blue" }
-    $line += Paint ([string][char]0x2580) $c
-  }
-  [Console]::SetCursorPosition(0, 2); Write-Host "   $line" -NoNewline
-}
-
-function Show-Intro {
-  Clear-Host
-  $title = "   WOLED BANDING COMPENSATION"
-  for ($i = 1; $i -le $title.Length; $i++) {
-    [Console]::SetCursorPosition(0, 1)
-    Write-Host ((Paint $title.Substring(0, $i) "White") + (Bar 1)) -NoNewline
-    Start-Sleep -Milliseconds 14
-  }
-  for ($i = 0; $i -lt 60; $i += 3) { Show-Shimmer $i; Start-Sleep -Milliseconds 16 }
 }
 
 function Wait-Spin($label, [scriptblock]$until, [int]$seconds) {
@@ -442,12 +422,11 @@ function Show-Result($ok, $text) {
   Write-Host (Paint $text "White")
 }
 
-function Read-Key([int]$seconds = 0, [string]$label = "", [scriptblock]$idle = $null) {
+function Read-Key([int]$seconds = 0, [string]$label = "") {
   while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
-  $end = (Get-Date).AddSeconds($seconds); $frame = 0
+  $end = (Get-Date).AddSeconds($seconds)
   while ($seconds -eq 0 -or (Get-Date) -lt $end) {
     if ([Console]::KeyAvailable) { if ($label) { Write-Host "" }; return [Console]::ReadKey($true) }
-    if ($idle) { & $idle $frame; $frame += 2 }
     if ($label -and $seconds) {
       $left = [Math]::Max(0, ($end - (Get-Date)).TotalSeconds)
       $n = [int][Math]::Ceiling(20 * $left / $seconds)
@@ -546,7 +525,6 @@ function Show-Screen($s, $sel, $next) {
   Line
   Line ("   " + (Paint "WOLED BANDING COMPENSATION" "White") + "   " + (Paint " TANDEM WOLED " "Black" "Cyan"))
   Line
-  Line
   foreach ($p in @(@("Correction",$s.loaded,"  ON  ","  OFF "), @("Autostart",$s.auto,"  ON  ","  OFF "))) {
     $pill = if ($p[1]) { Paint $p[2] "Black" "Green" } else { Paint $p[3] "White" "Red" }
     Line ("   " + (Paint ("{0,-14}" -f $p[0]) "White") + $pill)
@@ -567,7 +545,6 @@ function Show-Screen($s, $sel, $next) {
 
 function Show-Menu {
   $Host.UI.RawUI.WindowTitle = "WOLED Banding Compensation"
-  Show-Intro
   $sel = -1
   while ($true) {
     $s = Get-State; $next = Get-Next $s
@@ -576,7 +553,7 @@ function Show-Menu {
     Clear-Host; [Console]::CursorVisible = $false
     while ($null -eq $run) {
       Show-Screen $s $sel $next
-      $k = Read-Key -idle { param($frame) Show-Shimmer $frame }
+      $k = Read-Key
       switch ("$($k.Key)") {
         "UpArrow"   { $sel = ($sel + $items.Count - 1) % $items.Count }
         "DownArrow" { $sel = ($sel + 1) % $items.Count }
@@ -591,11 +568,11 @@ function Show-Menu {
     try {
       Invoke-Action $action | ForEach-Object { Say $_ }
       Write-Host ""
-      [void](Read-Key 15 "Any key to go back")
+      [void](Read-Key 10 "Any key to go back")
       $sel = -1
     } catch {
-      Write-Host ""; Show-Result $false "$_"; Say "Press any key to go back."
-      [void](Read-Key)
+      Write-Host ""; Show-Result $false "$_"; Write-Host ""
+      [void](Read-Key 10 "Any key to go back")
     }
   }
 }
