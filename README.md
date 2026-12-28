@@ -9,10 +9,11 @@ Software demura for OLED monitors with near-black banding. You photograph *your*
 - No Python, only PowerShell and the browser.
 - Windows 11 26H2 support.
 - One menu (`banding.cmd`) for everything.
+- Other resolutions than 2560×1440.
 
 ## Requirements
 
-- A 2560×1440 tandem WOLED panel. I tested on a MO27Q28G.
+- A Tandem WOLED monitor. The mask follows the resolution of the main display (1920×1080, 2560×1440, 3840×2160 or 5120×2160). Only 2560×1440 is tested.
 - Visual Studio 2022 Build Tools with **Desktop development with C++**:
 
 ```
@@ -48,7 +49,7 @@ Run `banding.cmd`, then:
 
 ## Making a mask
 
-Choose **M** and follow the page. Take 9 to 11 photos (JPG or PNG) of the grey screen in a dark room, from different positions. Check the corners in each photo, install the mask and tune again. **Restore previous mask** goes one step back.
+Set the main display to its native resolution (no dual mode), choose **M** and follow the page. Take 9 to 11 photos (JPG or PNG) of the grey screen in a dark room, from different positions. Check the corners in each photo, install the mask and tune again. **Restore previous mask** goes one step back.
 
 ### Refining
 
@@ -76,6 +77,7 @@ The default curve was tuned on the original author's panel.
 
 ## Limitations
 
+- Every display with the same resolution as the mask gets the correction.
 - Pixel shift moves the picture, so the mask is averaged and less sharp.
 - The mask is measured at one grey level.
 - Exclusive fullscreen bypasses DWM, so there's no correction there.

@@ -52,7 +52,7 @@ let dmask = null;    // Uint8Array, 1 = dither this pixel
 let img = null;
 let labelFn = null;  // extra drawing after pixels (mode 3 labels)
 
-// xorshift32 — fast enough to re-dither a 1440p frame each animation frame
+// xorshift32 — fast enough to re-dither a full frame each animation frame
 let seed = 2463534242;
 function rnd() {
   seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;

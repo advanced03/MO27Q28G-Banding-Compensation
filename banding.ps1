@@ -27,6 +27,9 @@ public static class W {
  [DllImport("kernel32")] public static extern bool SetConsoleMode(IntPtr h, uint m);
  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct Font { public uint Size; public uint Index; public short X; public short Y; public int Family; public int Weight; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string Face; }
  [DllImport("kernel32", CharSet=CharSet.Unicode)] public static extern bool SetCurrentConsoleFontEx(IntPtr h, bool max, ref Font f);
+ [DllImport("user32")] public static extern IntPtr GetDC(IntPtr w);
+ [DllImport("user32")] public static extern int ReleaseDC(IntPtr w, IntPtr dc);
+ [DllImport("gdi32")] public static extern int GetDeviceCaps(IntPtr dc, int i);
  [DllImport("user32")] public static extern short GetAsyncKeyState(int k);
  [DllImport("user32")] public static extern int GetWindowLong(IntPtr h, int i);
  [DllImport("user32")] public static extern int SetWindowLong(IntPtr h, int i, int v);
@@ -108,18 +111,41 @@ function Protect-Dest {
   $user
 }
 
+# Echte pixels van het hoofdscherm, ongeacht de Windows-schaling
+function Get-Resolution {
+  $dc = [W]::GetDC([IntPtr]::Zero)
+  $r = [W]::GetDeviceCaps($dc, 118), [W]::GetDeviceCaps($dc, 117)
+  [void][W]::ReleaseDC([IntPtr]::Zero, $dc)
+  $r
+}
+
+# Zet config en masker op de resolutie van het scherm; maskers van andere resoluties blijven bewaard
+function Sync-Resolution([int]$w, [int]$h) {
+  $old = Read-Cfg $cfg
+  $mask = (Join-Path $dest "mask.f32"); $size = [long]$w * $h * 4
+  $exists = Test-Path $mask
+  if ($exists -and $old.mask_width -eq $w -and $old.mask_height -eq $h -and (Get-Item $mask).Length -eq $size) { return }
+  if ($exists) {
+    Copy-Item $mask (Join-Path $dest "mask_$($old.mask_width)x$($old.mask_height).f32") -Force
+    Remove-Item (Join-Path $dest "mask.prev") -Force -ErrorAction SilentlyContinue
+  }
+  $source = (Join-Path $dest "mask_${w}x${h}.f32"), (Join-Path $here "demura/mask.user.f32") |
+    Where-Object { (Test-Path $_) -and (Get-Item $_).Length -eq $size } | Select-Object -First 1
+  if ($source) { Copy-Item $source $mask -Force }
+  else { [IO.File]::WriteAllBytes($mask, (New-Object byte[] $size)) }   # neutraal masker
+  Set-Key "mask_width" $w
+  Set-Key "mask_height" $h
+}
+
 function Install-Files {
   if (-not (Test-Path "$here\build\dwm_demura.dll")) { throw "Build the DLL first" }
   if ((Test-Path $dest) -and (Get-Loaded)) { throw "The DLL is still loaded, choose Stop first" }
   $user = Protect-Dest
   Remove-Item $dll,"$dest\dwm_demura.log","$dest\trusted.txt","$dest\passed.txt" -Force -ErrorAction SilentlyContinue
   Copy-Item "$here\build\dwm_demura.dll" $dest -Force
-  # een geinstalleerd masker blijft staan; anders het eigen masker uit de map
-  if (-not (Test-Path "$dest\mask.f32")) {
-    if (Test-Path "$here\demura\mask.user.f32") { Copy-Item "$here\demura\mask.user.f32" "$dest\mask.f32" }
-    else { [IO.File]::WriteAllBytes("$dest\mask.f32", (New-Object byte[] (2560 * 1440 * 4))) }   # neutraal masker
-  }
   if (-not (Test-Path $cfg)) { Copy-Item "$here\demura\config.txt" $cfg }
+  $w, $h = Get-Resolution
+  Sync-Resolution $w $h
   $log = "$dest\dwm_demura.log"
   if (-not (Test-Path $log)) { New-Item $log | Out-Null }
   icacls $cfg /grant "${user}:M" | Out-Null
@@ -185,8 +211,9 @@ function Watch {
 }
 
 function Read-Cfg($file) {
-  $o = @{ enabled = $true; sdr_white_nits = 80.0; curve = @(); path = $file }
+  $o = @{ enabled = $true; sdr_white_nits = 80.0; curve = @(); path = $file; mask_width = 2560; mask_height = 1440 }
   foreach ($l in Get-Content $file) {
+    if ($l -match "^(mask_width|mask_height)=(\d+)") { $o[$Matches[1]] = [int]$Matches[2] }
     if ($l -match "^enabled=(.*)") { $o.enabled = $Matches[1].Trim() -ne "0" }
     if ($l -match "^sdr_white_nits=(.*)") { $o.sdr_white_nits = [double]$Matches[1] }
     if ($l -match "^curve=(.*)") { $o.curve = @($Matches[1].Split(",") | ForEach-Object { $n, $s = $_.Split(":"); ,@([double]$n, [double]$s) }) }
@@ -202,6 +229,7 @@ function Get-Cfg {
 
 function Tune($page = "") {
   if (-not (Test-Path $cfg)) { throw "Not installed yet: run the test first" }
+  if ($page -eq "generate.html") { $w, $h = Get-Resolution; Sync-Resolution $w $h }
   $url = "http://localhost:8766/"
   $srv = New-Object Net.HttpListener; $srv.Prefixes.Add($url)
   try { $srv.Start() } catch { explorer.exe "$url$page"; return }  # al actief: alleen openen
@@ -224,7 +252,8 @@ function Tune($page = "") {
         if ($rq.HttpMethod -ne "POST" -or $rq.Headers["Origin"] -ne "http://localhost:8766") { throw "unexpected origin" }
         if ($rq.Url.AbsolutePath -eq "/api/mask") {
           $ms = New-Object IO.MemoryStream; $rq.InputStream.CopyTo($ms)
-          if ($ms.Length -ne 2560 * 1440 * 4) { throw "wrong mask size" }
+          $c2 = Read-Cfg $cfg
+          if ($ms.Length -ne [long]$c2.mask_width * $c2.mask_height * 4) { throw "wrong mask size" }
           Copy-Item "$dest\mask.f32" "$dest\mask.prev" -Force
           [IO.File]::WriteAllBytes("$dest\mask.new", $ms.ToArray())
         } else {
@@ -515,7 +544,7 @@ $items = @(
 function Show-Screen($s, $sel, $next) {
   [Console]::SetCursorPosition(0, 0)
   Line
-  Line ("   " + (Paint "WOLED BANDING COMPENSATION" "White") + "   " + (Paint " MO27Q28G " "Black" "Cyan"))
+  Line ("   " + (Paint "WOLED BANDING COMPENSATION" "White") + "   " + (Paint " TANDEM WOLED " "Black" "Cyan"))
   Line
   Line
   foreach ($p in @(@("Correction",$s.loaded,"  ON  ","  OFF "), @("Autostart",$s.auto,"  ON  ","  OFF "))) {
