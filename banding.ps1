@@ -565,11 +565,11 @@ function Show-Menu {
     try {
       Invoke-Action $action | ForEach-Object { Say $_ }
       Write-Host ""
-      [void](Read-Key 15 "Any key to go back")
+      [void](Read-Key 10 "Any key to go back")
       $sel = -1
     } catch {
-      Write-Host ""; Show-Result $false "$_"; Say "Press any key to go back."
-      [void](Read-Key)
+      Write-Host ""; Show-Result $false "$_"; Write-Host ""
+      [void](Read-Key 10 "Any key to go back")
     }
   }
 }
