@@ -316,7 +316,7 @@ function Uninstall {
 
 function Open-Page($page) {
   if (-not (Test-Path $cfg)) { throw "Not installed yet: run the test first" }
-  Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" $page"
+  Start-Process powershell -WindowStyle Hidden -WorkingDirectory $env:SystemRoot -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" $page"
 }
 
 function Test-Trusted {
@@ -353,7 +353,7 @@ function Start-Demura {
   (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash | Set-Content "$dest\trusted.txt"
   Install-App
   if (Get-ScheduledTask $task -ErrorAction SilentlyContinue) { Register-Autostart }
-  Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$app\banding.ps1`" watch"
+  Start-Process powershell -WindowStyle Hidden -WorkingDirectory $env:SystemRoot -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$app\banding.ps1`" watch"
   Wait-Spin "Starting" { Get-Loaded } 10
   if (-not (Get-Loaded)) { throw "Not loaded. Close anti-cheat games and check $dest\dwm_demura.log" }
   Say "Started. On/off: Ctrl+Alt+Shift+F12" Green
@@ -492,7 +492,7 @@ function Test-Hook {
   Install-Files; Set-Key "debug_swap_red_blue" 1
   $ok = $false
   $id = "$([guid]::NewGuid())"; Set-Content "$dest\test.id" $id
-  Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" testguard $id"
+  Start-Process powershell -WindowStyle Hidden -WorkingDirectory $env:SystemRoot -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" testguard $id"
   try {
     Add-Dll -untested
     if (-not (Get-Loaded)) { throw "The DLL is not loaded, see $dest\dwm_demura.log" }
