@@ -24,7 +24,7 @@
 </head>
 <body>
 <div id="hud">
-  <div id="nomask" hidden style="color:#fd0">The mask is empty, so nothing changes. Make one with New mask (M).</div>
+  <div id="warnings" style="color:#fd0; white-space:pre-line"></div>
   <div>Grey level</div><div class="row" id="levels"></div>
   <div>Strength</div>
   <div class="row"><button id="minus" aria-label="Weaker">-</button><input type="range" id="slider" min="-1" max="2" step="0.01" aria-label="Strength"><button id="plus" aria-label="Stronger">+</button><input type="number" id="val" aria-label="Strength value" min="-1" max="2" step="0.01"></div>
@@ -127,7 +127,7 @@ function render() {
   const sl = (cfg.sdr_white_nits - 80) / 4;
   if (document.activeElement !== $('bright')) $('bright').value = sl <= 100 ? Math.round(sl * 10) / 10 : '';
   if (cfg.sdr_white_nits === 80 && document.activeElement !== $('bright')) $('bright').value = '';
-  $('nomask').hidden = !cfg.empty_mask;
+  $('warnings').textContent = (cfg.warnings || []).join('\n');
   $('status').textContent = status;
 }
 

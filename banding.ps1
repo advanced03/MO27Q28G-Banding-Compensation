@@ -120,7 +120,7 @@ function Get-SignedInUser {
 
 # Vangnet voor de kleurentest: draait verborgen en herstelt als het testvenster is gesloten
 function Undo-Test($id) {
-  Start-Sleep -Seconds 45
+  Start-Sleep -Seconds 60
   if ((Get-Content "$dest\test.id" -ErrorAction SilentlyContinue) -eq $id) { Set-Key "debug_swap_red_blue" 0; Remove-Dll }
 }
 
@@ -181,6 +181,26 @@ function Install-Files {
 function Test-MaskEmpty {
   $f = Join-Path $dest "mask.f32"
   (Test-Path $f) -and -not [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)).Trim([char[]]'A=')
+}
+
+# Alles waardoor de correctie niets doet zonder foutmelding
+function Get-Warnings {
+  if (-not (Test-Path $cfg)) { return }
+  $c = Read-Cfg $cfg
+  if (Test-MaskEmpty) { "The mask is empty: make one with New mask (M)." }
+  try {
+    $w, $h = Get-Resolution
+    if ($w -ne $c.mask_width -or $h -ne $c.mask_height) { "Screen is ${w}x$h but the mask is $($c.mask_width)x$($c.mask_height): nothing changes." }
+  } catch {}
+  if (-not $c.enabled) { "The correction is switched off in the settings (Tune strength, or Start)." }
+  if ($c.curve.Count -and -not ($c.curve | Where-Object { $_[1] -ne 0 })) { "All strengths are 0: nothing changes." }
+  if (Test-Path $dll) { try { Assert-Tested } catch { "$_" } }   # niet getest of opnieuw gebouwd
+  try {
+    if (-not (Get-Loaded)) {
+      if (Test-Watcher) { "Waiting: the DLL is not loaded (anti-cheat, hotkey or an error, see watcher.log)." }
+      else { "The correction is not running: choose Start." }
+    }
+  } catch {}
 }
 
 function Set-Key($key, $val) {
@@ -257,7 +277,7 @@ function Read-Cfg($file) {
 function Get-Cfg {
   $o = Read-Cfg $cfg
   $o.defaults = (Read-Cfg "$here\demura\config.txt").curve
-  $o.empty_mask = Test-MaskEmpty
+  $o.warnings = @(Get-Warnings)
   $o | ConvertTo-Json -Depth 4 -Compress
 }
 
@@ -392,6 +412,7 @@ function Start-Demura {
   if (Test-Path "$dest\lockout.txt") { throw "Locked out after a DWM crash. Check the log, then clear the lockout." }
   Stop-Demura   # een draaiende (oudere) watcher eerst vervangen
   Set-Key "debug_swap_red_blue" 0   # na een afgebroken kleurentest
+  Set-Key "enabled" 1   # Start betekent aan, ook als een pagina hem uit liet staan
   (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash | Set-Content "$dest\trusted.txt"
   Install-App
   if (Get-ScheduledTask $task -ErrorAction SilentlyContinue) { Register-Autostart }
@@ -399,7 +420,7 @@ function Start-Demura {
   Wait-Spin "Starting" { Get-Loaded } 10
   if (-not (Get-Loaded)) { throw "Not loaded. Close anti-cheat games and check $dest\dwm_demura.log" }
   Say "Started. On/off: Ctrl+Alt+Shift+F12" Green
-  if (Test-MaskEmpty) { Say "The mask is empty, so nothing changes yet. Make one with M." Yellow }
+  Get-Warnings | ForEach-Object { Say $_ Yellow }
 }
 
 function Invoke-Action($name) {
@@ -511,9 +532,15 @@ function Test-Hook {
   $id = "$([guid]::NewGuid())"; Set-Content "$dest\test.id" $id
   Start-Process powershell -WindowStyle Hidden -WorkingDirectory $env:SystemRoot -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" testguard $id"
   try {
+    Show-Swatches
+    Say "These are the original colours. They swap in a moment..."
+    Start-Sleep -Seconds 4
     Add-Dll -untested
     if (-not (Get-Loaded)) { throw "The DLL is not loaded, see $dest\dwm_demura.log" }
     Start-Sleep -Milliseconds 800
+    # DWM kleurt alleen wat opnieuw getekend wordt
+    Clear-Host
+    Start-Sleep -Milliseconds 100
     Show-Swatches
     Say "Did the blocks swap colours? [Y/N]  (not sure = N)" Yellow
     do { $k = Read-Key 30 "No answer counts as 'no'" } while ($k -and "$($k.Key)" -notin "Y","N")
@@ -538,7 +565,9 @@ function Get-State {
   @{ loaded = [bool](Get-Loaded); watcher = Test-Watcher
      auto = [bool](Get-ScheduledTask $task -ErrorAction SilentlyContinue)
      locked = Test-Path "$dest\lockout.txt"
-     empty = Test-MaskEmpty
+     empty = (Test-Path $cfg) -and (Test-MaskEmpty)
+     # "niet actief" staat in het menu al bij Correction
+     warnings = @(Get-Warnings | Where-Object { $_ -notlike "*not running*" })
      updated = (Test-Path "$dest\trusted.txt") -and -not (Test-Trusted) }
 }
 
@@ -547,8 +576,12 @@ function Get-Next($s) {
   if ($s.updated) { return "test", "Windows was updated. Run the colour test again." }
   if ($s.locked) { return "unlock", "DWM crashed earlier. Check the log, then clear the lockout." }
   if ($s.watcher) { return "tune", "" }
-  if (Test-Path $dll) { return "start", "" }
-  return "build", ""
+  $built = "$here\build\dwm_demura.dll"
+  if (-not (Test-Path $dll) -and -not (Test-Path $built)) { return "build", "" }
+  # mislukte test of opnieuw gebouwde DLL: eerst (weer) testen
+  try { Assert-Tested } catch { return "test", "" }
+  if ($s.empty) { return "mask", "" }
+  return "start", ""
 }
 
 $items = @(
@@ -574,7 +607,7 @@ function Show-Screen($s, $sel, $next) {
     Line ("   " + (Paint ("{0,-14}" -f $p[0]) "White") + $pill)
   }
   if ($s.locked) { Line ("   " + (Paint " Locked out after a DWM crash " "White" "Red")) }
-  if ($s.empty) { Line ("   " + (Paint " Mask is empty: nothing changes. Press M. " "Black" "Yellow")) }
+  foreach ($warning in $s.warnings) { Line ("   " + (Paint $warning "Yellow")) }
   $group = ""
   for ($i = 0; $i -lt $items.Count; $i++) {
     $it = $items[$i]

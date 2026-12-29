@@ -27,5 +27,15 @@ $m = Join-Path $tmp "mask.f32"
 Check "zero mask is reported as empty" (Test-MaskEmpty)
 [IO.File]::WriteAllBytes($m, [byte[]](0,0,0,60))
 Check "real mask is not reported as empty" (-not (Test-MaskEmpty))
+$cfg = Join-Path $tmp "config.txt"
+Set-Content $cfg "enabled=0", "mask_width=64", "mask_height=36", "curve=1:0,2:0"
+function Get-Resolution { 128, 72 }
+[IO.File]::WriteAllBytes($m, (New-Object byte[] 64))
+$watching = $true; $loaded = $false
+$w = @(Get-Warnings) -join "|"
+Check "every silent state is reported" ($w -match "empty" -and $w -match "128x72" -and $w -match "switched off" -and $w -match "strengths are 0" -and $w -match "Waiting")
+Set-Content $cfg "enabled=1", "mask_width=128", "mask_height=72", "curve=1:0.1"
+[IO.File]::WriteAllBytes($m, [byte[]](0,0,0,60)); $loaded = $true
+Check "healthy state has no warnings" (@(Get-Warnings).Count -eq 0)
 Remove-Item $tmp -Recurse -Force
 exit $fail
