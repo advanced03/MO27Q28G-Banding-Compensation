@@ -27,5 +27,25 @@ Check "own origin can write" ((Status POST "/api/config" $url '{"enabled":false}
 Check "reports whether a previous mask exists" ((Status GET "/api/mask/restore") -eq 200)
 Check "wrong mask size is refused" ((Status POST "/api/mask" $url "abc") -eq 400)
 Check "finish stops the server" ((Status POST "/api/finish" $url) -eq 200 -and (Wait-Job $job -Timeout 10))
-Remove-Job $job -Force; Remove-Item $tmp
+Remove-Job $job -Force
+
+# de terminal ziet dat de pagina open is en kan de sessie beeindigen
+$dir = Join-Path ([IO.Path]::GetTempPath()) "demura-page"
+New-Item -ItemType Directory -Force $dir | Out-Null
+. "$PSScriptRoot/../banding.ps1"
+$job = Start-Job -ArgumentList "$PSScriptRoot/../banding.ps1", $tmp, $dir {
+  param($script, $file, $folder)
+  if (-not $env:SystemRoot) { $env:SystemRoot = "/tmp"; $env:ProgramFiles = "/tmp" }
+  . $script
+  function explorer.exe {}
+  $cfg = $file; $dest = $folder
+  Tune
+}
+for ($i = 0; $i -lt 50 -and -not (Test-Page); $i++) { Start-Sleep -Milliseconds 200 }
+Check "open page is detected" (Test-Page)
+$null = Status POST "/api/config" $url '{"enabled":false}'
+Set-Content (Join-Path $dir "page.stop") 1
+Check "terminal can end the session" ([bool](Wait-Job $job -Timeout 10) -and -not (Test-Page))
+Check "ended session switches the correction back on" ((Get-Content $tmp) -contains "enabled=1")
+Remove-Job $job -Force; Remove-Item $tmp; Remove-Item $dir -Recurse -Force
 exit $fail

@@ -288,10 +288,20 @@ function Tune($page = "") {
   $url = "http://localhost:8766/"
   $srv = New-Object Net.HttpListener; $srv.Prefixes.Add($url)
   try { $srv.Start() } catch { explorer.exe "$url$page"; return }  # al actief: alleen openen
+  # zolang dit object bestaat weet de terminal dat de browser bezig is
+  $mutex = New-Object Threading.Mutex($false, "Global\WoledDemuraPage")
+  $stopFile = Join-Path $dest "page.stop"
+  if (Test-Path $dest) {
+    Remove-Item $stopFile -ErrorAction SilentlyContinue
+    Set-Content (Join-Path $dest "page.txt") $(if ($page -eq "generate.html") { "New mask" } else { "Tune strength" })
+  }
   explorer.exe "$url$page"
+  $done = $false
   while ($true) {
     $next = $srv.GetContextAsync()
-    if (-not $next.Wait(180000)) { break }  # pagina weg: server stopt na 3 minuten
+    $until = (Get-Date).AddMinutes(3)   # pagina weg: server stopt na 3 minuten
+    while (-not $next.Wait(300)) { if ((Test-Path $stopFile) -or (Get-Date) -ge $until) { break } }
+    if (-not $next.IsCompleted) { break }
     $c = $next.Result; $rq = $c.Request; $rs = $c.Response
     $done = $false; $bin = $null
     $type = "application/json"; $body = "{}"
@@ -344,12 +354,52 @@ function Tune($page = "") {
     if ($done) { break }
   }
   $srv.Stop()
+  # zonder Finish afgebroken: een pagina kan de correctie uit hebben gezet
+  if (-not $done) { Set-Key "enabled" 1 }
+  Remove-Item $stopFile -ErrorAction SilentlyContinue
+  $mutex.Dispose()
 }
 
 function Test-Watcher {
   $m = $null
   if ([Threading.Mutex]::TryOpenExisting("Global\WoledDemura", [ref]$m)) { $m.Dispose(); return $true }
   return $false
+}
+
+function Test-Page {
+  $m = $null
+  if ([Threading.Mutex]::TryOpenExisting("Global\WoledDemuraPage", [ref]$m)) { $m.Dispose(); return $true }
+  return $false
+}
+
+# Zolang een pagina open is geen instellingen in de terminal
+function Wait-Page {
+  if (-not (Test-Page)) { return }
+  $name = Get-Content (Join-Path $dest "page.txt") -ErrorAction SilentlyContinue
+  if (-not $name) { $name = "A settings page" }
+  Clear-Host; [Console]::CursorVisible = $false
+  Write-Host ""
+  Write-Host ("   " + (Paint " BUSY IN BROWSER " "Black" "Yellow"))
+  Write-Host ""
+  Say "$name is open in your browser."
+  Say "Click Finish or Close there to return."
+  Write-Host ""
+  Say "Enter  open the page again"
+  Say "Esc    end the browser session (unsaved work is lost)"
+  Write-Host ""
+  $i = 0
+  while (Test-Page) {
+    Write-Host ("`r   {0} Waiting... " -f (Paint "|/-\"[$i++ % 4] "Cyan")) -NoNewline
+    $k = Read-Key 1
+    if (-not $k) { continue }
+    if ("$($k.Key)" -eq "Enter") { explorer.exe $(if ($name -eq "New mask") { "http://localhost:8766/generate.html" } else { "http://localhost:8766/" }) }
+    elseif ("$($k.Key)" -eq "Escape") {
+      Set-Content (Join-Path $dest "page.stop") 1
+      Wait-Spin "Closing" { -not (Test-Page) } 10
+      if (Test-Page) { throw "The browser session did not stop. Close the browser tab and wait 3 minutes." }
+    }
+  }
+  Write-Host ""
 }
 
 function Stop-Demura {
@@ -380,6 +430,8 @@ function Uninstall {
 function Open-Page($page) {
   if (-not (Test-Path $cfg)) { throw "Not installed yet: run the test first" }
   Start-Process powershell -WindowStyle Hidden -WorkingDirectory $env:SystemRoot -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" $page"
+  Wait-Spin "Opening" { Test-Page } 20
+  if (-not (Test-Page)) { throw "The page did not start, see $dest\watcher.log" }
 }
 
 function Test-Trusted {
@@ -425,6 +477,7 @@ function Start-Demura {
 }
 
 function Invoke-Action($name) {
+  if ($name -ne "exit" -and (Test-Page)) { throw "Finish in the browser first." }
   switch ($name) {
     "build"  { Build-Dll }
     "test"   { Test-Hook }
@@ -628,7 +681,7 @@ function Show-Menu {
   $Host.UI.RawUI.WindowTitle = "WOLED Banding Compensation"
   $sel = -1
   while ($true) {
-    try { $s = Get-State; $next = Get-Next $s }
+    try { Wait-Page; $s = Get-State; $next = Get-Next $s }
     catch {
       Write-Log "status: $_"; Say "Cannot read the status: $_" Red; Say "Press a key to retry, Esc to quit."
       if ("$((Read-Key).Key)" -eq "Escape") { return }
@@ -653,6 +706,7 @@ function Show-Menu {
     Clear-Host; Write-Host ""; Write-Host ("   " + (Paint (" " + $items[$run][2].ToUpper() + " ") "Black" "Cyan")); Write-Host ""
     try {
       Invoke-Action $action | ForEach-Object { Say $_ }
+      if ($action -in "mask","tune") { $sel = -1; continue }   # meteen naar het wachtscherm
       Write-Host ""
       [void](Read-Key 10 "Any key to go back")
       $sel = -1
