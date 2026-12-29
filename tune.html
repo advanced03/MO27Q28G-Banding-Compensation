@@ -24,9 +24,10 @@
 </head>
 <body>
 <div id="hud">
+  <div id="nomask" hidden style="color:#fd0">The mask is empty, so nothing changes. Make one with New mask (M).</div>
   <div>Grey level</div><div class="row" id="levels"></div>
   <div>Strength</div>
-  <div class="row"><button id="minus" aria-label="Weaker">-</button><input type="range" id="slider" min="0" max="0.5" step="0.01" aria-label="Strength"><button id="plus" aria-label="Stronger">+</button><input type="number" id="val" aria-label="Strength value" min="-1" max="2" step="0.01"></div>
+  <div class="row"><button id="minus" aria-label="Weaker">-</button><input type="range" id="slider" min="-1" max="2" step="0.01" aria-label="Strength"><button id="plus" aria-label="Stronger">+</button><input type="number" id="val" aria-label="Strength value" min="-1" max="2" step="0.01"></div>
   <div class="row"><button id="toggle"></button><button id="resetOne">Reset level</button><button id="resetAll">Reset all</button><button id="hide">Hide (H)</button><button id="finish" class="primary">Finish</button></div>
   <div class="row">SDR white <button id="wdown" aria-label="Lower SDR white">-</button><input type="number" id="white" aria-label="SDR white in nit" min="80" max="1000" step="1"><button id="wup" aria-label="Raise SDR white">+</button> nit</div>
   <div class="row">HDR "SDR content brightness" <input type="number" id="bright" aria-label="SDR content brightness" placeholder="-" min="0" max="100" step="1"></div>
@@ -126,6 +127,7 @@ function render() {
   const sl = (cfg.sdr_white_nits - 80) / 4;
   if (document.activeElement !== $('bright')) $('bright').value = sl <= 100 ? Math.round(sl * 10) / 10 : '';
   if (cfg.sdr_white_nits === 80 && document.activeElement !== $('bright')) $('bright').value = '';
+  $('nomask').hidden = !cfg.empty_mask;
   $('status').textContent = status;
 }
 

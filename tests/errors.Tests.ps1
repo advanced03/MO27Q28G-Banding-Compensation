@@ -22,5 +22,10 @@ $watching = $true
 Check "stop fails when the watcher keeps running" (-not (Stops))
 $watching = $false; $loaded = $true
 Check "stop fails when the DLL stays loaded" (-not (Stops))
+$m = Join-Path $tmp "mask.f32"
+[IO.File]::WriteAllBytes($m, (New-Object byte[] 64))
+Check "zero mask is reported as empty" (Test-MaskEmpty)
+[IO.File]::WriteAllBytes($m, [byte[]](0,0,0,60))
+Check "real mask is not reported as empty" (-not (Test-MaskEmpty))
 Remove-Item $tmp -Recurse -Force
 exit $fail

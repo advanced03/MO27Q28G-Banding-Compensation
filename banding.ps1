@@ -177,6 +177,12 @@ function Install-Files {
   icacls $log /grant "*S-1-5-90-0:M" | Out-Null
 }
 
+# alleen nullen: de correctie draait dan wel, maar verandert niets
+function Test-MaskEmpty {
+  $f = Join-Path $dest "mask.f32"
+  (Test-Path $f) -and -not [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)).Trim([char[]]'A=')
+}
+
 function Set-Key($key, $val) {
   $t = @(Get-Content $cfg) | ForEach-Object { if ($_ -match "^$key=") { "$key=$val" } else { $_ } }
   Set-Content $cfg $t -Encoding ascii
@@ -251,6 +257,7 @@ function Read-Cfg($file) {
 function Get-Cfg {
   $o = Read-Cfg $cfg
   $o.defaults = (Read-Cfg "$here\demura\config.txt").curve
+  $o.empty_mask = Test-MaskEmpty
   $o | ConvertTo-Json -Depth 4 -Compress
 }
 
@@ -392,6 +399,7 @@ function Start-Demura {
   Wait-Spin "Starting" { Get-Loaded } 10
   if (-not (Get-Loaded)) { throw "Not loaded. Close anti-cheat games and check $dest\dwm_demura.log" }
   Say "Started. On/off: Ctrl+Alt+Shift+F12" Green
+  if (Test-MaskEmpty) { Say "The mask is empty, so nothing changes yet. Make one with M." Yellow }
 }
 
 function Invoke-Action($name) {
@@ -530,6 +538,7 @@ function Get-State {
   @{ loaded = [bool](Get-Loaded); watcher = Test-Watcher
      auto = [bool](Get-ScheduledTask $task -ErrorAction SilentlyContinue)
      locked = Test-Path "$dest\lockout.txt"
+     empty = Test-MaskEmpty
      updated = (Test-Path "$dest\trusted.txt") -and -not (Test-Trusted) }
 }
 
@@ -565,6 +574,7 @@ function Show-Screen($s, $sel, $next) {
     Line ("   " + (Paint ("{0,-14}" -f $p[0]) "White") + $pill)
   }
   if ($s.locked) { Line ("   " + (Paint " Locked out after a DWM crash " "White" "Red")) }
+  if ($s.empty) { Line ("   " + (Paint " Mask is empty: nothing changes. Press M. " "Black" "Yellow")) }
   $group = ""
   for ($i = 0; $i -lt $items.Count; $i++) {
     $it = $items[$i]
