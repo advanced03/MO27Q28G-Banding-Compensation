@@ -278,6 +278,7 @@ function Get-Cfg {
   $o = Read-Cfg $cfg
   $o.defaults = (Read-Cfg "$here\demura\config.txt").curve
   $o.warnings = @(Get-Warnings)
+  $o.empty_mask = Test-MaskEmpty
   $o | ConvertTo-Json -Depth 4 -Compress
 }
 

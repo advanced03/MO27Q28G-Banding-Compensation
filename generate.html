@@ -1,16 +1,48 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>New mask</title>
 <style>
-body{background:#111;color:#ccc;font:15px/1.6 "Segoe UI",sans-serif;max-width:960px;margin:32px auto;padding:0 24px}
-button,a.b{font:inherit;color:#eee;background:#222;border:1px solid #707070;border-radius:6px;padding:8px 16px;margin:4px 8px 4px 0;cursor:pointer;text-decoration:none}
-canvas[hidden]{display:none}canvas{max-width:100%;display:block;margin:12px 0;cursor:crosshair;touch-action:none}
-#steps{display:flex;gap:16px;padding:0;list-style:none;color:#999}#steps .on{color:#fff;font-weight:600}
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{background:#0d0d0d;color:#ddd;font:15px/1.6 "Segoe UI",sans-serif;max-width:880px;margin:0 auto;padding:32px 24px 48px}
+h2{margin:0 0 16px;font-size:26px;color:#fff}
+h3{margin:0 0 12px;font-size:17px;color:#fff}
+p{margin:0 0 12px}
+p:last-child{margin-bottom:0}
+section,#pick{background:#171717;border:1px solid #333;border-radius:10px;padding:20px 24px;margin-bottom:16px}
+#steps{display:flex;gap:8px;padding:0;margin:0 0 20px;list-style:none}
+#steps li{flex:1;padding:8px 0;border-top:3px solid #444;color:#999}
+#steps li.on{border-color:#00c8ff;color:#fff;font-weight:600}
+label{display:flex;gap:10px;align-items:center;cursor:pointer}
+input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:#00c8ff}
+label.off{color:#999;cursor:default}
+.note{margin:8px 0 0 28px;color:#bbb}
+#mode{margin:12px 0 0;color:#00c8ff}
+button,a.b,input::file-selector-button{font:inherit;color:#fff;background:#262626;border:1px solid #777;border-radius:6px;padding:9px 18px;cursor:pointer;text-decoration:none;display:inline-block}
+button:hover,a.b:hover,input::file-selector-button:hover{background:#333}
+#install,#next{background:#00c8ff;border-color:#00c8ff;color:#000;font-weight:600}
+input[type=file]{font:inherit;color:#ddd;width:100%}
+input::file-selector-button{margin-right:14px}
+summary{cursor:pointer;margin-top:16px}
+details ul{margin:10px 0 0;padding-left:20px}
+details li{margin-bottom:6px}
+.actions{display:flex;flex-wrap:wrap;gap:10px}
+canvas{max-width:100%;display:block;margin:12px 0;border-radius:6px;cursor:crosshair;touch-action:none}
+#status{font-weight:600;color:#fff;margin:0 0 8px}
+#status:empty,#quality:empty,#mode:empty{display:none}
+#quality{color:#bbb;margin:0 0 12px}
+[hidden]{display:none!important}
 </style></head><body>
 <h2>New mask</h2>
 <ul id="steps"><li class="on">1 Photos</li><li>2 Corners</li><li>3 Check</li><li>4 Install</li></ul>
+<section>
+<label id="refinelabel"><input type="checkbox" id="refine" autocomplete="off"> <b>Refine current mask</b> (photograph with the correction on)</label>
+<p class="note" id="nomask" hidden>There is no mask yet. Make one first, then you can refine it.</p>
+<p class="note" id="refinehelp" hidden>Start the correction (menu 3) and tune the strength first. Use the same grey level as before. In the grey screen, Ctrl+Alt+Shift+F12 must visibly change the picture; leave the correction on.</p>
 <p id="mode" aria-live="polite"></p>
-<p><label><input type="checkbox" id="refine"> <b>Refine current mask</b> (photograph with the correction on)</label></p>
-<p id="refinehelp" hidden>Start the correction (menu 3) and tune the strength first. Use the same grey level as before. In the grey screen, Ctrl+Alt+Shift+F12 must visibly change the picture; leave the correction on.</p>
-<p>1. <a class="b" href="/banding_test.html" target="_blank">Open grey screen</a> maximize the window (no F11), press <b>I</b> (hides the text and the mouse cursor). Take 9 to 11 photos in a dark room, from different positions, whole screen in view.</p>
+</section>
+<section>
+<h3>1. Take photos</h3>
+<p><a class="b" href="/banding_test.html" target="_blank">Open grey screen</a></p>
+<p>Maximize that window (no F11) and press <b>I</b> to hide the text and mouse cursor. Take 9 to 11 photos in a dark room, from different positions, with the whole screen in view.</p>
 <details open><summary><b>How to take good photos</b></summary><ul>
 <li>Set refresh rate, HDR and brightness as you normally use them. Let the monitor be on for 30 minutes.</li>
 <li>Dark room: lights off, curtains closed, no reflections in the screen.</li>
@@ -19,14 +51,19 @@ canvas[hidden]{display:none}canvas{max-width:100%;display:block;margin:12px 0;cu
 <li>Take 3 heights x 3 positions (left, centre, right), plus 2 extra. Keep angles small, about 20 degrees at most.</li>
 <li>Take all photos within a few minutes. Send originals to your PC, not through a chat app.</li>
 </ul></details>
-<p>2. <input type="file" id="files" accept="image/jpeg,image/png" multiple></p>
+</section>
+<section>
+<h3>2. Choose your photos</h3>
+<input type="file" id="files" accept="image/jpeg,image/png" multiple aria-label="Photos">
+</section>
 <div id="pick" hidden><p><b id="count"></b> Click the screen corners: top left, top right, bottom right, bottom left.</p>
-<canvas id="cv" tabindex="0" aria-label="Screen corners. Keys 1 to 4 select a corner, arrows move it, Shift moves faster, Enter continues."></canvas><p>Drag a point, or press 1-4 and use the arrow keys (Shift = faster, Enter = next).</p><button id="next">Next</button><button id="redo">Redo corners</button><button id="skip">Skip photo</button></div>
+<canvas id="cv" tabindex="0" aria-label="Screen corners. Keys 1 to 4 select a corner, arrows move it, Shift moves faster, Enter continues."></canvas><p>Drag a point, or press 1-4 and use the arrow keys (Shift = faster, Enter = next).</p><div class="actions"><button id="next">Next</button><button id="redo">Redo corners</button><button id="skip">Skip photo</button></div></div>
 <p id="status" aria-live="polite"></p>
 <p id="quality"></p>
 <p id="beforelabel" hidden>Before (current mask), after (new mask):</p><canvas id="before" hidden></canvas>
-<p id="tunelink" hidden><a class="b" href="/tune.html">Tune strength now</a></p><canvas id="preview" hidden></canvas>
-<button id="install" hidden>Install mask</button><button id="restore" hidden>Restore previous mask</button><button id="done">Close</button>
+<canvas id="preview" hidden></canvas>
+<p id="tunelink" hidden>Close this page with <b>Finish</b>, choose <b>Start</b> in the menu, then <a href="/tune.html" style="color:#00c8ff">tune the strength</a>.</p>
+<div class="actions"><button id="install" hidden>Install mask</button><button id="restore" hidden>Restore previous mask</button><button id="done">Close</button></div>
 <script>
 //CORE
 const W=640;let H=360,SW=2560,SH=1440;
@@ -69,7 +106,7 @@ const $=id=>document.getElementById(id),cv=$('cv'),g=cv.getContext('2d',{willRea
 let files=[],idx=0,img,pts=[],shots=[],used=[],mask;
 const say=t=>$('status').textContent=t;
 // maskerformaat = resolutie van het scherm, door banding.ps1 in de config gezet
-const ready=fetch('/api/config').then(r=>{if(!r.ok)throw new Error(`Server error ${r.status}`);return r.json();}).then(c=>{setSize(c.mask_width,c.mask_height);document.querySelector('h2').textContent=`New mask (${SW}\u00d7${SH})`;});
+const ready=fetch('/api/config').then(r=>{if(!r.ok)throw new Error(`Server error ${r.status}`);return r.json();}).then(c=>{setSize(c.mask_width,c.mask_height);allowRefine(!c.empty_mask);document.querySelector('h2').textContent=`New mask (${SW}\u00d7${SH})`;});
 async function post(url,body){const r=await fetch(url,{method:'POST',body});if(!r.ok)throw new Error(await r.text()||`Server error ${r.status}`);}
 const lost=e=>say(`Something went wrong: ${e.message}. Is the tuning server still running? Reopen this page from the menu.`);
 // raw = alleen de foto, voor de berekening; anders opgelicht met genummerde punten en een loep
@@ -142,7 +179,7 @@ checkPrevious();
 $('redo').onclick=()=>{pts=[];draw();};
 $('skip').onclick=()=>{idx++;load();};
 $('next').onclick=()=>{if(pts.length!==4)return say('Click 4 corners first.');say('');shots.push(rectify());used.push(`#${idx+1}`);idx++;load();};
-$('install').onclick=async()=>{try{await post('/api/mask',mask);await post('/api/config',JSON.stringify({enabled:true}));$('tunelink').hidden=false;$('done').textContent='Finish';checkPrevious();say('Mask installed.');}catch(e){say(e.message);}};
+$('install').onclick=async()=>{try{await post('/api/mask',mask);await post('/api/config',JSON.stringify({enabled:true}));$('tunelink').hidden=false;$('done').textContent='Finish';allowRefine(true);checkPrevious();say('Mask installed.');}catch(e){say(e.message);}};
 $('restore').onclick=async()=>{try{await post('/api/mask/restore');say('Previous mask restored.');}catch(e){say(e.message);}};
 $('done').onclick=async()=>{try{await post('/api/config',JSON.stringify({enabled:true}));await post('/api/finish');document.body.textContent='You can close this tab.';window.close();}catch(e){lost(e);}};
 // nieuw masker: correctie uit tijdens het fotograferen; verfijnen: correctie aan
@@ -150,6 +187,8 @@ const setMode=()=>{const on=$('refine').checked;$('refinehelp').hidden=!on;post(
  $('install').hidden=true;$('preview').hidden=true;$('pick').hidden=true;$('tunelink').hidden=true;$('files').value='';say('');step(0);
  $('mode').textContent=on?'Correction is ON while you photograph.':'Correction is OFF while you photograph.';};
 $('refine').onchange=setMode;setMode();
+// verfijnen kan pas als er een masker is
+function allowRefine(ok){const box=$('refine');box.disabled=!ok;$('nomask').hidden=ok;$('refinelabel').classList.toggle('off',!ok);if(!ok&&box.checked){box.checked=false;setMode();}}
 // tabblad gesloten zonder Finish: correctie weer aanzetten
 addEventListener('pagehide',()=>fetch('/api/config',{method:'POST',keepalive:true,body:JSON.stringify({enabled:true})}));
 setInterval(()=>fetch('/api/config').catch(()=>{}),30000);
