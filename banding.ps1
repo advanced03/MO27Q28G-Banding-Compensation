@@ -556,6 +556,8 @@ function Test-Hook {
   (Get-FileHash $dll).Hash | Set-Content "$app\dll.sha256"
   Set-Content "$dest\passed.txt" (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash
   Show-Result $true "Test passed."
+  # zonder masker valt er nog niets te starten
+  if (Test-MaskEmpty) { Say "Next: make a mask with New mask (M), then Start." Yellow; return }
   Say "Start the correction now? [Y/N]" Yellow
   $k = Read-Key 10 "Skipping"
   if ($k -and "$($k.Key)" -eq "Y") { Invoke-Action "start" }
@@ -587,8 +589,8 @@ function Get-Next($s) {
 $items = @(
   @("1","SETUP","Build DLL","build"),
   @("2","SETUP","Colour test","test"),
+  @("M","SETUP","New mask","mask"),
   @("3","USE","Start","start"),
-  @("M","USE","New mask","mask"),
   @("4","USE","Tune strength","tune"),
   @("5","USE","Stop","stop"),
   @("6","SYSTEM","Enable autostart","autoon"),

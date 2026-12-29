@@ -26,8 +26,8 @@ Run `banding.cmd`, then:
 
 1. **Build DLL** (1).
 2. **Colour test** (2). The red and blue blocks must swap colours.
-3. **Start** (3).
-4. **New mask** (M). No mask is included, so nothing changes visibly until you make one.
+3. **New mask** (M). No mask is included; without one there is nothing to correct.
+4. **Start** (3).
 5. **Tune strength** (4).
 
 ## Menu
@@ -36,13 +36,13 @@ Run `banding.cmd`, then:
 |---|---|
 | 1 | Build DLL |
 | 2 | Colour test |
+| M | New mask |
 | 3 | Start |
 | 4 | Tune strength |
 | 5 | Stop |
 | 6 / 7 | Enable / disable autostart |
 | 8 | Clear crash lockout |
 | 9 | Uninstall |
-| M | New mask |
 | 0 | Exit (the correction stays on) |
 
 **Ctrl+Alt+Shift+F12** toggles the correction.
