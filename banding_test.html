@@ -20,14 +20,13 @@ const hud = document.getElementById('hud');
 let level = 12;   // 8-bit sRGB code value
 function show() {
   document.body.style.background = `rgb(${level},${level},${level})`;
-  hud.textContent = `Grey: ${level} / 255  [Up/Down]\n[F] fullscreen   [I] hide this text before shooting`;
+  hud.textContent = `Grey ${level} of 255   (Up/Down)\nMaximize this window, then press I to hide this text.`;
 }
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (k === 'arrowup') level = Math.min(64, level + 1);
   else if (k === 'arrowdown') level = Math.max(1, level - 1);
   else if (k === 'i') document.body.style.cursor = hud.classList.toggle('hidden') ? 'none' : '';   // cursor niet op de foto's
-  else if (k === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
   else return;
   e.preventDefault();
   show();

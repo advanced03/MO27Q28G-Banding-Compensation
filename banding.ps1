@@ -192,7 +192,7 @@ function Get-Warnings {
     $w, $h = Get-Resolution
     if ($w -ne $c.mask_width -or $h -ne $c.mask_height) { "Screen is ${w}x$h but the mask is $($c.mask_width)x$($c.mask_height): nothing changes." }
   } catch {}
-  if (-not $c.enabled) { "The correction is switched off in the settings (Tune strength, or Start)." }
+  if (-not $c.enabled) { "The correction is switched off. Choose Start to switch it on." }
   if ($c.curve.Count -and -not ($c.curve | Where-Object { $_[1] -ne 0 })) { "All strengths are 0: nothing changes." }
   if (Test-Path $dll) { try { Assert-Tested } catch { "$_" } }   # niet getest of opnieuw gebouwd
   try {
@@ -413,7 +413,7 @@ function Stop-Demura {
 }
 
 function Uninstall {
-  Say "This removes autostart, the loaded DLL, installed files and your tuning. [Y/N]" Yellow
+  Say "Remove autostart, the DLL, the installed mask and your tuning? [Y/N]" Yellow
   $k = Read-Key 20 "Cancelling"
   if (-not $k -or "$($k.Key)" -ne "Y") { Say "Cancelled, nothing was removed."; return }
   if (Get-ScheduledTask $task -ErrorAction SilentlyContinue) { Unregister-ScheduledTask $task -Confirm:$false; "Removed autostart task" }
@@ -424,7 +424,7 @@ function Uninstall {
   $p = "$env:SystemRoot\Temp\dwm_lut_log_path.txt"
   if ((Test-Path $p) -and (Get-Content $p) -like "$dest\*") { Remove-Item $p -Force; "Removed $p" }
   if (Test-Path $app) { Remove-Item $app -Recurse -Force; "Removed $app" }
-  Say "Uninstalled. You can now delete this folder: $here" Green
+  Say "Uninstalled. Your own mask copy (demura\mask.user.f32) is still in $here" Green
 }
 
 function Open-Page($page) {
@@ -482,8 +482,8 @@ function Invoke-Action($name) {
     "build"  { Build-Dll }
     "test"   { Test-Hook }
     "start"  { Start-Demura }
-    "mask"   { Open-Page "mask"; Say "Mask generator opened in your browser." }
-    "tune"   { Open-Page "tune"; Say "Tuning screen opened in your browser." }
+    "mask"   { Open-Page "mask" }
+    "tune"   { Open-Page "tune" }
     "stop"   { if (Test-Path $dest) { Stop-Demura }; "Stopped" }
     "autoon" { Assert-Tested; Install-App; Register-Autostart; "Autostart enabled" }
     "autooff" { if (Get-ScheduledTask $task -ErrorAction SilentlyContinue) { Unregister-ScheduledTask $task -Confirm:$false }; "Autostart disabled" }
@@ -656,7 +656,7 @@ $items = @(
 function Show-Screen($s, $sel, $next) {
   [Console]::SetCursorPosition(0, 0)
   Line
-  Line ("   " + (Paint "WOLED BANDING COMPENSATION" "White") + "   " + (Paint " TANDEM WOLED " "Black" "Cyan"))
+  Line ("   " + (Paint "BANDING COMPENSATION" "White") + "   " + (Paint " TANDEM WOLED " "Black" "Cyan"))
   Line
   foreach ($p in @(@("Correction",$s.loaded,"  ON  ","  OFF "), @("Autostart",$s.auto,"  ON  ","  OFF "))) {
     $pill = if ($p[1]) { Paint $p[2] "Black" "Green" } else { Paint $p[3] "White" "Red" }

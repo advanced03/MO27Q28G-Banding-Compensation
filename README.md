@@ -9,7 +9,7 @@ Software demura for OLED monitors with near-black banding. You photograph *your*
 - No Python, only PowerShell and the browser.
 - Windows 11 26H2 support.
 - One menu (`banding.cmd`) for everything.
-- Other resolutions than 2560×1440.
+- Resolutions other than 2560×1440 (untested).
 
 ## Requirements
 
@@ -49,7 +49,7 @@ Run `banding.cmd`, then:
 
 ## Making a mask
 
-Set the main display to its native resolution (no dual mode), choose **M** and follow the page. Take 9 to 11 photos (JPG or PNG) of the grey screen in a dark room, from different positions. Check the corners in each photo, install the mask and tune again. **Restore previous mask** goes one step back.
+Set the main display to its native resolution (no dual mode), choose **M** and follow the page. Take 9 to 11 photos (JPG or PNG) of the grey screen in a dark room, from different positions. Check the corners in each photo, install the mask, then **Start** and tune. **Restore previous mask** goes one step back.
 
 ### Refining
 
@@ -61,7 +61,7 @@ Half of what's left is added to the mask (`new = old + 0.5 × leftover`), since 
 
 Pick a grey level and adjust the strength until the bands are least visible. Hold **Space** to compare with the correction off. Keep the window maximized, **not fullscreen**, because fullscreen bypasses DWM.
 
-With HDR on, SDR white is 80 + 4 × the Windows *SDR content brightness* value and only labels the grey levels. With HDR off, the correction uses it too.
+With HDR on, enter your Windows *SDR content brightness* value (SDR white = 80 + 4 × that value), so each grey level button adjusts the brightness it shows. With HDR off, SDR white sets how bright the correction assumes your greys are.
 
 The default curve was tuned on the original author's panel.
 
@@ -73,7 +73,7 @@ The default curve was tuned on the original author's panel.
 - Files are installed in `C:\Windows\Temp\demura`. The colour test takes ownership of this folder and resets its permissions. Without admin rights only `config.txt` is writable (and the log, by DWM).
 - The autostart script runs from `C:\Program Files\WoledDemura`.
 
-**Uninstall** (9) removes autostart, the loaded DLL and both folders. Delete the download folder yourself.
+**Uninstall** (9) removes autostart, the DLL and both installed folders, including the installed mask and your tuning. The project folder, with your `demura/mask.user.f32`, stays.
 
 ## Limitations
 

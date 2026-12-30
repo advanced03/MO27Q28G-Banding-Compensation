@@ -36,24 +36,25 @@ canvas{max-width:100%;display:block;margin:12px 0;border-radius:6px;cursor:cross
 <section>
 <label id="refinelabel"><input type="checkbox" id="refine" autocomplete="off"> <b>Refine current mask</b> (photograph with the correction on)</label>
 <p class="note" id="nomask" hidden>There is no mask yet. Make one first, then you can refine it.</p>
-<p class="note" id="refinehelp" hidden>Start the correction (menu 3) and tune the strength first. Use the same grey level as before. In the grey screen, Ctrl+Alt+Shift+F12 must visibly change the picture; leave the correction on.</p>
+<p class="note" id="refinehelp" hidden>First choose <b>Start</b> in the menu and tune the strength. Photograph the same grey level as last time.</p>
 <p id="mode" aria-live="polite"></p>
 </section>
 <section>
 <h3>1. Take photos</h3>
 <p><a class="b" href="/banding_test.html" target="_blank">Open grey screen</a></p>
-<p>Maximize that window (no F11) and press <b>I</b> to hide the text and mouse cursor. Take 9 to 11 photos in a dark room, from different positions, with the whole screen in view.</p>
+<p>Maximize that window, but don’t use fullscreen (F11). Press <b>I</b> to hide the text and mouse cursor.</p>
 <details open><summary><b>How to take good photos</b></summary><ul>
 <li>Set refresh rate, HDR and brightness as you normally use them. Let the monitor be on for 30 minutes.</li>
 <li>Dark room: lights off, curtains closed, no reflections in the screen.</li>
 <li>Same phone lens (1x), flash off, no night mode or HDR photo. Lock focus and exposure so the grey is clearly visible, not clipped.</li>
 <li>Whole screen in view with a dark border around it, filling most of the frame. Hold the phone still.</li>
-<li>Take 3 heights x 3 positions (left, centre, right), plus 2 extra. Keep angles small, about 20 degrees at most.</li>
+<li>Take 9 to 11 photos: left, centre and right at three heights, plus one or two extra. Stay within about 20 degrees of straight on.</li>
 <li>Take all photos within a few minutes. Send originals to your PC, not through a chat app.</li>
 </ul></details>
 </section>
 <section>
 <h3>2. Choose your photos</h3>
+<p>At least 6 are needed; 9 to 11 work better.</p>
 <input type="file" id="files" accept="image/jpeg,image/png" multiple aria-label="Photos">
 </section>
 <div id="pick" hidden><p><b id="count"></b> Click the screen corners: top left, top right, bottom right, bottom left.</p>
@@ -142,7 +143,7 @@ function rectify(){ // homografie: schermvlak (0..1) naar foto
   o[y*W+x]=Math.log(Math.max(s/9,1e-6));}
  return o;}
 async function compute(){$('pick').hidden=true;step(2);if(shots.length<6)return say('Use at least 6 photos.');
- say('Calculating, this can take a minute...');await new Promise(r=>setTimeout(r,50));
+ say('Calculating…');await new Promise(r=>setTimeout(r,50));
  const r=corr(profile(estimate(shots.filter((_,i)=>i%2))),profile(estimate(shots.filter((_,i)=>!(i%2)))));
  const refine=$('refine').checked;
  if(!(r>=(refine?.5:.7)))return say(refine?`Leftover pattern is mostly noise (${(r*100|0)}%). Nothing reliable to add.`:`Photos do not agree (${(r*100|0)}%). Retake them; no mask was made.`);
@@ -154,7 +155,7 @@ async function compute(){$('pick').hidden=true;step(2);if(shots.length<6)return 
   if(old.length!==mask.length)return say('The current mask has another resolution. Untick Refine.');
   show($('before'),old);$('before').hidden=$('beforelabel').hidden=false;
   for(let i=0;i<mask.length;i++)mask[i]=Math.min(.4,Math.max(-.4,old[i]+.5*mask[i]));}
- show($('preview'),mask);$('preview').hidden=false;step(3);say(`Photos agree ${(r*100|0)}%. You should see mainly vertical bands.`);$('install').hidden=false;}
+ show($('preview'),mask);$('preview').hidden=false;step(3);say(`Photos agree ${(r*100|0)}%. The preview should show mostly vertical bands. Blobs or reflections mean: retake.`);$('install').hidden=false;}
 $('files').onchange=async e=>{try{await ready;}catch(err){return lost(err);}files=[...e.target.files];idx=0;shots=[];used=[];$('quality').textContent='';$('before').hidden=$('beforelabel').hidden=true;$('pick').hidden=false;$('install').hidden=true;$('preview').hidden=true;say('');load();};
 // klikken zet een punt, slepen verplaatst het
 let drag=-1;
