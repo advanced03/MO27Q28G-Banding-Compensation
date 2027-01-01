@@ -56,6 +56,48 @@ function Invoke-Remote([IntPtr]$h, [string]$fn, [IntPtr]$arg) {
   if ($r -ne 0) { throw "DWM did not answer in time" }
 }
 
+# Uitgezonderde games: een procesnaam per regel (zonder .exe), naast de vaste anti-cheatlijst
+function Get-Excluded { @(Get-Content "$dest\exclude.txt" -ErrorAction SilentlyContinue | Where-Object { $_ }) }
+function Get-Blocker {
+  $names = @($antiCheat) + @(Get-Excluded | ForEach-Object { [Management.Automation.WildcardPattern]::Escape($_) })
+  Get-Process -Name $names -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty ProcessName
+}
+function ConvertTo-ProcessName($text) {
+  $n = "$text".Trim().Trim('"').Split([char[]]'\/')[-1] -replace '\.exe$', ''
+  # deze draaien altijd: uitzonderen zou de correctie blijvend uitzetten
+  if (-not $n -or $n -in "dwm","explorer","powershell","pwsh","csrss","winlogon","svchost") { throw "'$n' cannot be excluded." }
+  $n
+}
+function Set-Excluded($names) { Set-Content "$dest\exclude.txt" @($names | Sort-Object -Unique) -Encoding UTF8 }
+
+function Edit-Excluded {
+  if (-not (Test-Path $cfg)) { throw "Not installed yet: run the test first" }
+  while ($true) {
+    Clear-Host; Write-Host ""
+    Say "The correction is unloaded while one of these runs:" Cyan
+    $list = @(Get-Excluded)
+    if (-not $list) { Say "(no games added)" }
+    for ($i = 0; $i -lt $list.Count; $i++) { Say "-$($i + 1)  $($list[$i])" }
+    Write-Host ""
+    Say "Running programs with a window:" Cyan
+    $open = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -notin $list -and $_.ProcessName -notin "explorer","powershell","pwsh" } |
+      Select-Object -ExpandProperty ProcessName | Sort-Object -Unique)
+    for ($i = 0; $i -lt $open.Count; $i++) { Say " $($i + 1)  $($open[$i])" }
+    Write-Host ""
+    Say "Number = add, -number = remove, or type the name or path of an .exe."
+    $in = "$(Read-Host '   Choice (Enter = back)')".Trim()
+    if (-not $in) { return }
+    try {
+      $n = 0
+      if ([int]::TryParse($in, [ref]$n)) {
+        if ($n -gt 0 -and $n -le $open.Count) { Set-Excluded ($list + (ConvertTo-ProcessName $open[$n - 1])) }
+        elseif ($n -lt 0 -and -$n -le $list.Count) { Set-Excluded ($list | Where-Object { $_ -ne $list[-$n - 1] }) }
+        else { throw "No entry with that number." }
+      } else { Set-Excluded ($list + (ConvertTo-ProcessName $in)) }
+    } catch { Say "$_" Red; Start-Sleep -Seconds 3 }
+  }
+}
+
 # Fouten van verborgen processen en het menu bewaren; -once voorkomt herhaalde regels
 function Write-Log($msg, [switch]$once) {
   if ($once -and $msg -eq $script:lastLog) { return }
@@ -72,6 +114,8 @@ function Add-Dll([switch]$untested) {
   if (Test-Path "$dest\lockout.txt") { Deny "Blocked after a DWM crash (use Clear crash lockout)."; return }
   if (Get-Loaded) { return }   # de watcher komt hier elke 2 s: dan niets hashen
   if (-not $untested -and $script:refused -ge 3) { return }
+  $blocker = Get-Blocker
+  if ($blocker) { Deny "Not loaded: $blocker is running."; return }
   $hash = (Get-FileHash "$env:SystemRoot\System32\dwmcore.dll").Hash
   if (-not $untested -and @(Get-Content "$dest\trusted.txt" -ErrorAction SilentlyContinue) -notcontains $hash) {
     Deny "This dwmcore.dll has not been tested yet. Run the test first."; return }
@@ -197,7 +241,9 @@ function Get-Warnings {
   if (Test-Path $dll) { try { Assert-Tested } catch { "$_" } }   # niet getest of opnieuw gebouwd
   try {
     if (-not (Get-Loaded)) {
-      if (Test-Watcher) { "Waiting: the DLL is not loaded (anti-cheat, hotkey or an error, see watcher.log)." }
+      $blocker = Get-Blocker
+      if ($blocker) { "Paused: $blocker is running." }
+      elseif (Test-Watcher) { "Waiting: the DLL is not loaded (anti-cheat, hotkey or an error, see watcher.log)." }
       else { "The correction is not running: choose Start." }
     }
   } catch {}
@@ -228,7 +274,7 @@ function Watch {
   $hw = $pin.Handle
   # click-through, tool window, no activate
   [void][W]::SetWindowLong($hw, -20, ([W]::GetWindowLong($hw, -20) -bor 0x080800A0))
-  $off = $false; $wasDown = $false; $acSeen = [datetime]::MinValue; $tick = 0
+  $off = $false; $paused = $false; $wasDown = $false; $acSeen = [datetime]::MinValue; $tick = 0
   $retryAt = [datetime]::MinValue
   while ($true) {
     Start-Sleep -Milliseconds 100
@@ -250,7 +296,11 @@ function Watch {
           else { $retryAt = (Get-Date).AddSeconds(60) }
           Remove-Item "$dest\injected.txt" }
       }
-      if (Get-Process $antiCheat -ErrorAction SilentlyContinue) { $acSeen = Get-Date }
+      $blocker = Get-Blocker
+      if ($blocker) {
+        if (-not $paused) { Write-Log "watcher: paused, $blocker is running"; $paused = $true }
+        $acSeen = Get-Date
+      } elseif ($paused) { Write-Log "watcher: blocking program closed"; $paused = $false }
       if ($off -or ((Get-Date) - $acSeen).TotalSeconds -lt 15) { Remove-Dll } elseif ((Get-Date) -ge $retryAt) { Add-Dll }
       if (Get-Loaded) {
         $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -470,6 +520,11 @@ function Start-Demura {
   Install-App
   if (Get-ScheduledTask $task -ErrorAction SilentlyContinue) { Register-Autostart }
   Start-Process powershell -WindowStyle Hidden -WorkingDirectory $env:SystemRoot -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$app\banding.ps1`" watch"
+  $blocker = Get-Blocker
+  if ($blocker) {
+    Say "Started, but paused: $blocker is running. Loads after it closes." Yellow
+    return
+  }
   Wait-Spin "Starting" { Get-Loaded } 10
   if (-not (Get-Loaded)) { throw "Not loaded. Close anti-cheat games and check $dest\dwm_demura.log" }
   Say "Started. On/off: Ctrl+Alt+Shift+F12" Green
@@ -487,6 +542,7 @@ function Invoke-Action($name) {
     "stop"   { if (Test-Path $dest) { Stop-Demura }; "Stopped" }
     "autoon" { Assert-Tested; Install-App; Register-Autostart; "Autostart enabled" }
     "autooff" { if (Get-ScheduledTask $task -ErrorAction SilentlyContinue) { Unregister-ScheduledTask $task -Confirm:$false }; "Autostart disabled" }
+    "games"   { Edit-Excluded }
     "unlock"  { Remove-Item "$dest\lockout.txt","$dest\injected.txt","$dest\crashes.txt" -ErrorAction SilentlyContinue; "Lockout cleared" }
     "uninstall" { Uninstall }
   }
@@ -650,6 +706,7 @@ $items = @(
   @("6","SYSTEM","Enable autostart","autoon"),
   @("7","SYSTEM","Disable autostart","autooff"),
   @("8","SYSTEM","Clear crash lockout","unlock"),
+  @("G","SYSTEM","Excluded games","games"),
   @("9","SYSTEM","Uninstall","uninstall"),
   @("0","SYSTEM","Exit","exit"))
 
@@ -706,7 +763,7 @@ function Show-Menu {
     Clear-Host; Write-Host ""; Write-Host ("   " + (Paint (" " + $items[$run][2].ToUpper() + " ") "Black" "Cyan")); Write-Host ""
     try {
       Invoke-Action $action | ForEach-Object { Say $_ }
-      if ($action -in "mask","tune") { $sel = -1; continue }   # meteen naar het wachtscherm
+      if ($action -in "mask","tune","games") { $sel = -1; continue }   # meteen naar het wachtscherm
       Write-Host ""
       [void](Read-Key 10 "Any key to go back")
       $sel = -1

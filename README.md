@@ -42,6 +42,7 @@ Run `banding.cmd`, then:
 | 5 | Stop |
 | 6 / 7 | Enable / disable autostart |
 | 8 | Clear crash lockout |
+| G | Excluded games |
 | 9 | Uninstall |
 | 0 | Exit (the correction stays on) |
 
@@ -67,7 +68,8 @@ The default curve was tuned on the original author's panel.
 
 ## Safety
 
-- The watcher tries to unload the DLL when it sees a listed anti-cheat process (checked every 2 seconds). This doesn't guarantee you won't be detected or banned, and it's not active during the colour test.
+- The watcher unloads the DLL while a listed anti-cheat process or excluded game runs, and loads it again about 15 seconds after it closes. It checks every 2 seconds, so a game can run briefly with the DLL still loaded. This doesn't guarantee you won't be detected or banned.
+- Add games with **G**. Matching is by .exe name. For an online game, Stop before launching it to be sure.
 - If DWM restarts with the DLL loaded, it's loaded again after 1 minute. Three restarts in 10 minutes block it until you clear the lockout.
 - Run the colour test again after rebuilding the DLL or when Windows updates `dwmcore.dll`.
 - Files are installed in `C:\Windows\Temp\demura`. The colour test takes ownership of this folder and resets its permissions. Without admin rights only `config.txt` is writable (and the log, by DWM).
