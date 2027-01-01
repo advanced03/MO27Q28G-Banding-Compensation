@@ -85,6 +85,7 @@ function Edit-Excluded {
     for ($i = 0; $i -lt $open.Count; $i++) { Say " $($i + 1)  $($open[$i])" }
     Write-Host ""
     Say "Number = add, -number = remove, or type the name or path of an .exe."
+    try { [Console]::CursorVisible = $true } catch {}   # het menu verbergt de cursor
     $in = "$(Read-Host '   Choice (Enter = back)')".Trim()
     if (-not $in) { return }
     try {
@@ -242,7 +243,7 @@ function Get-Warnings {
   try {
     if (-not (Get-Loaded)) {
       $blocker = Get-Blocker
-      if ($blocker) { "Paused: $blocker is running." }
+      if ($blocker -and (Test-Watcher)) { "Paused: $blocker is running." }
       elseif (Test-Watcher) { "Waiting: the DLL is not loaded (anti-cheat, hotkey or an error, see watcher.log)." }
       else { "The correction is not running: choose Start." }
     }
@@ -636,6 +637,9 @@ function Show-Swatches {
 
 function Test-Hook {
   if (-not (Test-Path "$here\build\dwm_demura.dll")) { throw "Build the DLL first" }
+  # eerst controleren: Install-Files wist de eerdere testresultaten
+  $blocker = Get-Blocker
+  if ($blocker) { throw "Close $blocker first, then run the colour test." }
   if (Test-Path $dest) { Stop-Demura }
   Install-Files; Set-Key "debug_swap_red_blue" 1
   $ok = $false
