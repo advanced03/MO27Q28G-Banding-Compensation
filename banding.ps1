@@ -211,7 +211,11 @@ function Install-Files {
   if (-not (Test-Path "$here\build\dwm_demura.dll")) { throw "Build the DLL first" }
   if ((Test-Path $dest) -and (Get-Loaded)) { throw "The DLL is still loaded, choose Stop first" }
   $user = Protect-Dest
-  Remove-Item $dll,"$dest\dwm_demura.log","$dest\trusted.txt","$dest\passed.txt" -Force -ErrorAction SilentlyContinue
+  # dezelfde DLL als de goedgekeurde: een afgebroken test maakt de eerdere uitslag niet ongeldig
+  if ((Get-FileHash "$here\build\dwm_demura.dll").Hash -ne (Get-Content "$app\dll.sha256" -ErrorAction SilentlyContinue)) {
+    Remove-Item "$dest\trusted.txt","$dest\passed.txt" -Force -ErrorAction SilentlyContinue
+  }
+  Remove-Item $dll,"$dest\dwm_demura.log" -Force -ErrorAction SilentlyContinue
   Copy-Item "$here\build\dwm_demura.dll" $dest -Force
   if (-not (Test-Path $cfg)) { Copy-Item "$here\demura\config.txt" $cfg }
   $w, $h = Get-Resolution
@@ -607,7 +611,18 @@ function Read-Key([int]$seconds = 0, [string]$label = "") {
   if ($label) { Write-Host "" }
 }
 
+# Opnieuw bouwen geeft een andere DLL en dus een nieuwe kleurentest: alleen bij gewijzigde bronnen
+function Get-SourceHash {
+  $files = @(Get-Item "$here\build_dll.cmd") + @(Get-ChildItem "$here\dll", "$here\third_party\minhook\src", "$here\third_party\minhook\include" -File -Recurse | Sort-Object FullName)
+  ($files | ForEach-Object { (Get-FileHash $_.FullName).Hash }) -join ""
+}
+
 function Build-Dll {
+  $stamp = "$here\build\source.txt"
+  $source = Get-SourceHash
+  if ((Test-Path "$here\build\dwm_demura.dll") -and (Get-Content $stamp -ErrorAction SilentlyContinue) -eq $source) {
+    Show-Result $true "DLL is already up to date."; return
+  }
   $log = "$here\build.log"
   $p = Start-Process cmd.exe -ArgumentList "/c `"`"$here\build_dll.cmd`" > `"$log`" 2>&1`"" -WorkingDirectory $here -NoNewWindow -PassThru
   [void]$p.Handle
@@ -618,7 +633,7 @@ function Build-Dll {
     Start-Sleep -Milliseconds 50
   }
   Write-Host ""
-  if ($p.ExitCode -eq 0 -and (Test-Path "$here\build\dwm_demura.dll")) { Show-Result $true "DLL built." }
+  if ($p.ExitCode -eq 0 -and (Test-Path "$here\build\dwm_demura.dll")) { Set-Content $stamp $source; Show-Result $true "DLL built." }
   else {
     Get-Content $log | Select-String "error" | Select-Object -First 8 | ForEach-Object { Say $_.Line Red }
     throw "Build failed, full output: $log"
@@ -665,6 +680,8 @@ function Test-Hook {
     try { Remove-Dll; if (-not (Get-Loaded)) { Remove-Item "$dest\test.id" -ErrorAction SilentlyContinue } }
     catch { Write-Log "colour test cleanup: $_" }
   }
+  # alleen een echt "nee" (of geen antwoord) trekt een eerdere goedkeuring in
+  if (-not $ok) { Remove-Item "$dest\trusted.txt","$dest\passed.txt","$app\dll.sha256" -Force -ErrorAction SilentlyContinue }
   if (-not $ok) { throw "Test not passed. Do not start; check $dest\dwm_demura.log" }
   New-Item -ItemType Directory -Force $app | Out-Null
   (Get-FileHash $dll).Hash | Set-Content "$app\dll.sha256"

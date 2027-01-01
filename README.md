@@ -71,7 +71,7 @@ The default curve was tuned on the original author's panel.
 - The watcher unloads the DLL while a listed anti-cheat process or excluded game runs, and loads it again about 15 seconds after it closes. It checks every 2 seconds, so a game can run briefly with the DLL still loaded. This doesn't guarantee you won't be detected or banned.
 - Add games with **G**. Matching is by .exe name. For an online game, Stop before launching it to be sure.
 - If DWM restarts with the DLL loaded, it's loaded again after 1 minute. Three restarts in 10 minutes block it until you clear the lockout.
-- Run the colour test again after rebuilding the DLL or when Windows updates `dwmcore.dll`.
+- The colour test is needed again after the DLL sources change, after a Windows update of `dwmcore.dll`, and after Uninstall. **Build DLL** does nothing if the sources are unchanged.
 - Files are installed in `C:\Windows\Temp\demura`. The colour test takes ownership of this folder and resets its permissions. Without admin rights only `config.txt` is writable (and the log, by DWM).
 - The autostart script runs from `C:\Program Files\WoledDemura`.
 
