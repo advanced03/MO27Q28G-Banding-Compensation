@@ -46,6 +46,8 @@ Run `banding.cmd`, then:
 | 9 | Uninstall |
 | 0 | Exit (the correction stays on) |
 
+The menu only shows what applies: Start or Stop, Enable or Disable autostart, and Clear crash lockout only during a lockout.
+
 **Ctrl+Alt+Shift+F12** toggles the correction.
 
 ## Making a mask

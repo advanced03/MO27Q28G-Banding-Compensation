@@ -717,7 +717,7 @@ function Get-Next($s) {
   return "start", ""
 }
 
-$items = @(
+$allItems = @(
   @("1","SETUP","Build DLL","build"),
   @("2","SETUP","Colour test","test"),
   @("M","SETUP","New mask","mask"),
@@ -731,7 +731,22 @@ $items = @(
   @("9","SYSTEM","Uninstall","uninstall"),
   @("0","SYSTEM","Exit","exit"))
 
-function Show-Screen($s, $sel, $next) {
+# alleen tonen wat nu iets doet
+function Get-Items($s) {
+  $running = $s.watcher -or $s.loaded
+  $allItems | Where-Object {
+    switch ($_[3]) {
+      "start"   { -not $running }
+      "stop"    { $running }
+      "autoon"  { -not $s.auto }
+      "autooff" { $s.auto }
+      "unlock"  { $s.locked }
+      default   { $true }
+    }
+  }
+}
+
+function Show-Screen($s, $sel, $next, $items) {
   [Console]::SetCursorPosition(0, 0)
   Line
   Line ("   " + (Paint "BANDING COMPENSATION" "White") + "   " + (Paint " TANDEM WOLED " "Black" "Cyan"))
@@ -765,11 +780,12 @@ function Show-Menu {
       if ("$((Read-Key).Key)" -eq "Escape") { return }
       continue
     }
-    if ($sel -lt 0) { for ($i = 0; $i -lt $items.Count; $i++) { if ($items[$i][3] -eq $next[0]) { $sel = $i } } }
+    $items = @(Get-Items $s)
+    if ($sel -lt 0 -or $sel -ge $items.Count) { $sel = -1; for ($i = 0; $i -lt $items.Count; $i++) { if ($items[$i][3] -eq $next[0]) { $sel = $i } }; $sel = [Math]::Max($sel, 0) }
     $run = $null
     Clear-Host; [Console]::CursorVisible = $false
     while ($null -eq $run) {
-      Show-Screen $s $sel $next
+      Show-Screen $s $sel $next $items
       $k = Read-Key
       switch ("$($k.Key)") {
         "UpArrow"   { $sel = ($sel + $items.Count - 1) % $items.Count }
